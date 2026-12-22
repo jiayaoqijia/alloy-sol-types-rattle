@@ -1,0 +1,90 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.tiny_keccak.crate.given use
+    SHA3_absorb-given, absorb_block-given, encode-digits-given, keccakf-permute-given, ossl_sha3_squeeze-given,
+    parallel_hash-impl-Hasher-for-ParallelHash-update-given,
+    put_lanes-given
+from Rattle.tiny_keccak.crate.proofs.Mixing use part
+from Rattle.tiny_keccak.specs.Fips use absorb, keccak_f, rounds, squeeze, to_bytes
+from Rattle.tiny_keccak.specs.Internal use PAbsorbs, paste, turns
+from Rattle.tiny_keccak.specs.Sp800_185 use digits
+from native.List use drop, get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub keccakf-permute {𝓁} : keccakf-permute-given {𝓁, _}
+keccakf-permute = record {
+  loop-i = λ now.
+    (now.i ≤ 24) × (now.i % 2 ≡ 0)
+    × ([ now.a0, now.a1, now.a2, now.a3, now.a4, now.a5, now.a6, now.a7, now.a8, now.a9, now.a10, now.a11, now.a12,
+        now.a13, now.a14, now.a15, now.a16, now.a17, now.a18, now.a19, now.a20, now.a21, now.a22, now.a23, now.a24 ]
+      ≡ rounds now.i now.state);
+  loop-i-measure = λ now. 24 - now.i;
+}
+
+-- The first 8 * i bytes are written.
+abbrev pub put_lanes {𝓁} : put_lanes-given {𝓁, _}
+put_lanes = record {
+  loop-i = λ now.
+    (now.i ≤ now.r / 8) × (now.out.old ≡ paste now.at now.args.out.old (take (8 * now.i) (to_bytes now.a.now)));
+  loop-i-measure = λ now. now.r / 8 - now.i;
+}
+
+-- The first i lanes of the block are in the state.
+abbrev pub absorb_block {𝓁} : absorb_block-given {𝓁, _}
+absorb_block = record {
+  loop-i = λ now.
+    (now.i ≤ now.lanes) × (length now.a.old ≡ 25)
+    × ((j : ℕ) → get_or now.a.old j 0 ≡ part now.args.a.old now.block.now now.i j);
+  loop-i-measure = λ now. now.lanes - now.i;
+}
+
+-- After k blocks, `rest` is what follows them.
+abbrev pub SHA3_absorb {𝓁} : SHA3_absorb-given {𝓁, _}
+SHA3_absorb = record {
+  blocks = λ now.
+    (k : ℕ) × (now.r * k + length now.rest.now ≡ length now.inp.now)
+    × (now.rest.now ≡ drop (now.r * k) now.inp.now)
+    × (now.a.old ≡ absorb now.r now.args.a.old now.inp.now k);
+  blocks-measure = λ now. length now.rest;
+}
+
+-- After k whole blocks, `out` starts with what the buffer had, and then those blocks.
+abbrev pub ossl_sha3_squeeze {𝓁} : ossl_sha3_squeeze-given {𝓁, _}
+ossl_sha3_squeeze = record {
+  blocks = λ now.
+    (k : ℕ) × (now.at ≡ now.r - now.num + now.r * k) × (now.at < length now.out.old)
+    × (length now.out.old ≡ length now.args.out.old)
+    × (now.c.old.block_size ≡ now.r)
+    × (now.c.old.A ≡ turns k now.args.c.old.A)
+    × (take now.at now.out.old
+      ≡ drop now.num (take now.r now.args.c.old.buf) ++ squeeze now.r (keccak_f now.args.c.old.A) k);
+  blocks-measure = λ now. length now.out - now.at;
+}
+
+-- The digits below those of `rest` are in the buffer. `at` places are free.
+abbrev pub encode-digits {𝓁} : encode-digits-given {𝓁, _}
+encode-digits = record {
+  loop-rest = λ now.
+    (0 < now.at) × (now.at ≤ 16) × (length now.buffer ≡ 16) × (now.rest < 2 ^ (8 * now.at))
+    × (digits 255 now.args.x ≡ digits (239 + now.at) now.rest ++ drop now.at now.buffer);
+  loop-rest-measure = λ now. now.at;
+}
+
+-- `done` went into whole blocks, and `rest` is what follows it.
+abbrev pub parallel_hash-impl-Hasher-for-ParallelHash-update {𝓁} :
+    parallel_hash-impl-Hasher-for-ParallelHash-update-given {𝓁, _}
+parallel_hash-impl-Hasher-for-ParallelHash-update = record {
+  blocks = λ now.
+    (done : List ℕ) × (done ++ now.rest.now ≡ now.args.input.now)
+    × ((c b : ℕ) (custom message : List ℕ) →
+      PAbsorbs c b custom message now.args.self.old → PAbsorbs c b custom (message ++ done) now.hasher);
+  blocks-measure = λ now. length now.rest;
+}

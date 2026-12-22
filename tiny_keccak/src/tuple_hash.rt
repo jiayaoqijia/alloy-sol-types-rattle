@@ -1,0 +1,87 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The hash function `TupleHash` of NIST SP 800-185, for a list of strings.
+
+use crate::cshake::CShake;
+use crate::state::KeccakState;
+use crate::traits::{Hasher, IntoXof, Xof};
+
+/// A list that TupleHash is taking. Each `update` is one string of it.
+#[derive(Clone, Copy)]
+pub struct TupleHash {
+    pub(crate) state: KeccakState,
+}
+
+impl TupleHash {
+    /// TupleHash128 with a customization string
+    pub fn v128(custom_string: &[u8]) -> TupleHash
+        ensures { specs.TAbsorbing 256 custom_string.now [] result.state }
+    {
+        TupleHash { state: CShake::new(b"TupleHash", custom_string, 128).state }
+    }
+
+    /// TupleHash256
+    pub fn v256(custom_string: &[u8]) -> TupleHash
+        ensures { specs.TAbsorbing 512 custom_string.now [] result.state }
+    {
+        TupleHash { state: CShake::new(b"TupleHash", custom_string, 256).state }
+    }
+}
+
+impl Hasher for TupleHash {
+    /// The capacity in bits, and the customization string
+    ghost Variant = { ℕ × List ℕ };
+    ghost Message = { List (List ℕ) };
+    ghost append = { λ tuple input. tuple ++ [ input ] };
+    ghost Absorbing = { λ v tuple hasher. specs.TAbsorbing v.0 v.1 tuple hasher.state };
+    /// Never: only `TupleHashXof` has a `squeeze`.
+    ghost Squeezing = { λ v tuple given hasher. ⊥ };
+    ghost output_of = { λ v tuple n. specs.tuple_hash v.0 tuple n v.1 };
+
+    /// Adds one string to the list, also an empty one.
+    fn update(&mut self, input: &[u8]) {
+        self.state.encode_string(input);
+    }
+
+    fn finalize(self, output: &mut [u8]) {
+        let mut state = self.state;
+        state.right_encode(8 * output.len() as u128);
+        state.finalize(output);
+    }
+}
+
+/// The output of [`TupleHash`] without a length, in pieces.
+#[derive(Clone, Copy)]
+pub struct TupleHashXof {
+    pub(crate) state: KeccakState,
+}
+
+impl IntoXof for TupleHash {
+    type Xof = TupleHashXof;
+
+    ghost Becomes = {
+        λ hasher xof.
+          (c : ℕ) (custom : List ℕ) (tuple : List (List ℕ)) →
+            specs.TAbsorbing c custom tuple hasher.state → specs.TEnding c custom tuple xof.state
+    };
+
+    fn into_xof(self) -> TupleHashXof {
+        let mut state = self.state;
+        state.right_encode(0);
+        TupleHashXof { state }
+    }
+}
+
+impl Xof for TupleHashXof {
+    /// The capacity in bits, and the customization string
+    ghost Variant = { ℕ × List ℕ };
+    ghost Message = { List (List ℕ) };
+    ghost Ready = { λ v tuple xof. specs.TEnding v.0 v.1 tuple xof.state };
+    ghost Gave = { λ v tuple given xof. specs.TGiving v.0 v.1 tuple given xof.state };
+    ghost stream_of = { λ v tuple n. specs.tuple_hash_xof v.0 tuple n v.1 };
+
+    fn squeeze(&mut self, output: &mut [u8]) {
+        self.state.squeeze(output);
+    }
+}

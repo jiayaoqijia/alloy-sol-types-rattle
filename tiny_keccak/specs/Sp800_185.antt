@@ -1,0 +1,117 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- cSHAKE, KMAC, TupleHash and ParallelHash, as NIST SP 800-185 (December 2016) defines them, for strings and
+-- outputs of whole bytes. `Fips.antt` has KECCAK[c] and the rates.
+--
+-- The standard names each function once for each strength. Here `c` tells them apart: the capacity is 256 for
+-- cSHAKE128 and all that is made from it, and 512 for cSHAKE256. Lengths are in bytes, and the standard's
+-- are in bits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.tiny_keccak.specs.Fips use block, keccak, rate
+from native.Bool use ltb
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Section 2.3.1: integers as strings
+
+-- The digits of x to the base 256, the highest first. Zero has one digit. The first argument only makes the
+-- recursion end: 255 more digits are more than the standard allows.
+abbrev pub digits : ℕ → ℕ → List ℕ
+digits zero x = [ x ]
+digits (suc more) x = cond (ltb x 256) [ x ] (digits more (x / 256) ++ [ x % 256 ])
+
+abbrev pub left_encode : ℕ → List ℕ
+left_encode x = length (digits 255 x) ∷ digits 255 x
+
+abbrev pub right_encode : ℕ → List ℕ
+right_encode x = digits 255 x ++ [ length (digits 255 x) ]
+
+-- ---- Sections 2.3.2 and 2.3.3: strings, and padding to whole blocks
+
+abbrev pub encode_string : List ℕ → List ℕ
+encode_string s = left_encode (8 * length s) ++ s
+
+-- Zeros up to the next multiple of w, and none if the length is one
+abbrev pub fill_zeros : ℕ → ℕ → List ℕ
+fill_zeros w size = replicate ((w - size % w) % w) 0
+
+abbrev pub bytepad : List ℕ → ℕ → List ℕ
+bytepad x w = let z = left_encode w ++ x in z ++ fill_zeros w (length z)
+
+-- ---- Section 3: cSHAKE of the message, n bytes, with a function name and a customization string. The bits 00
+-- follow the message, but without both strings it is SHAKE.
+
+abbrev pub both_empty : List ℕ → List ℕ → Bool
+both_empty [] [] = true
+both_empty [] (_ ∷ _) = false
+both_empty (_ ∷ _) _ = false
+
+abbrev pub cshake : ℕ → List ℕ → ℕ → List ℕ → List ℕ → List ℕ
+cshake c message n name custom =
+  cond (both_empty name custom)
+    (keccak c message [ 1, 1, 1, 1 ] n)
+    (keccak c (bytepad (encode_string name ++ encode_string custom) (rate c) ++ message) [ 0, 0 ] n)
+
+-- ---- Section 4: KMAC
+
+-- "KMAC"
+abbrev pub kmac_name : List ℕ
+kmac_name = [ 75, 77, 65, 67 ]
+
+abbrev pub kmac : ℕ → List ℕ → List ℕ → ℕ → List ℕ → List ℕ
+kmac c key message n custom =
+  cshake c (bytepad (encode_string key) (rate c) ++ message ++ right_encode (8 * n)) n kmac_name custom
+
+-- Section 4.3.1: for an output of any length
+abbrev pub kmac_xof : ℕ → List ℕ → List ℕ → ℕ → List ℕ → List ℕ
+kmac_xof c key message n custom =
+  cshake c (bytepad (encode_string key) (rate c) ++ message ++ right_encode 0) n kmac_name custom
+
+-- ---- Section 5: TupleHash of a list of strings
+
+-- "TupleHash"
+abbrev pub tuple_name : List ℕ
+tuple_name = [ 84, 117, 112, 108, 101, 72, 97, 115, 104 ]
+
+abbrev pub encode_tuple : List (List ℕ) → List ℕ
+encode_tuple [] = []
+encode_tuple (first ∷ rest) = encode_string first ++ encode_tuple rest
+
+abbrev pub tuple_hash : ℕ → List (List ℕ) → ℕ → List ℕ → List ℕ
+tuple_hash c tuple n custom = cshake c (encode_tuple tuple ++ right_encode (8 * n)) n tuple_name custom
+
+-- Section 5.3.1
+abbrev pub tuple_hash_xof : ℕ → List (List ℕ) → ℕ → List ℕ → List ℕ
+tuple_hash_xof c tuple n custom = cshake c (encode_tuple tuple ++ right_encode 0) n tuple_name custom
+
+-- ---- Section 6: ParallelHash of the message, in blocks of b bytes. Each block is hashed alone, to 256 bits for
+-- the first strength and to 512 for the second, which are c / 8 bytes.
+
+-- "ParallelHash"
+abbrev pub parallel_name : List ℕ
+parallel_name = [ 80, 97, 114, 97, 108, 108, 101, 108, 72, 97, 115, 104 ]
+
+-- The hashes of the first `count` blocks. The last block of the message may be shorter.
+abbrev pub block_hashes : ℕ → ℕ → List ℕ → ℕ → List ℕ
+block_hashes c b message zero = []
+block_hashes c b message (suc i) = block_hashes c b message i ++ cshake c (block b message i) (c / 8) [] []
+
+-- How many blocks there are, rounded up
+abbrev pub block_count : ℕ → List ℕ → ℕ
+block_count b message = (length message + b - 1) / b
+
+abbrev pub parallel_hash : ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+parallel_hash c message b n custom =
+  let count = block_count b message in
+  cshake c (left_encode b ++ block_hashes c b message count ++ right_encode count ++ right_encode (8 * n)) n
+    parallel_name custom
+
+-- Section 6.3.1
+abbrev pub parallel_hash_xof : ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+parallel_hash_xof c message b n custom =
+  let count = block_count b message in
+  cshake c (left_encode b ++ block_hashes c b message count ++ right_encode count ++ right_encode 0) n
+    parallel_name custom

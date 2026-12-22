@@ -1,0 +1,366 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The functions of SP 800-185: the code appends their encodings to the message of one sponge.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Derived ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tiny_keccak.crate.needs use
+    cshake-impl-CShake-new-returns-goal, cshake-impl-CShake-new-returns-then-len-eq0-goal,
+    cshake-impl-Hasher-for-CShake-finalize-returns-goal, cshake-impl-Hasher-for-CShake-update-returns-goal,
+    cshake-impl-Xof-for-CShake-squeeze-returns-goal, kmac-impl-Hasher-for-Kmac-finalize-returns-goal,
+    kmac-impl-Hasher-for-Kmac-update-returns-goal, kmac-impl-IntoXof-for-Kmac-into_xof-returns-goal,
+    kmac-impl-Kmac-new-returns-goal, kmac-impl-Xof-for-KmacXof-squeeze-returns-goal,
+    tuple_hash-impl-Hasher-for-TupleHash-finalize-returns-goal,
+    tuple_hash-impl-Hasher-for-TupleHash-update-returns-goal,
+    tuple_hash-impl-IntoXof-for-TupleHash-into_xof-returns-goal,
+    tuple_hash-impl-TupleHash-v128-returns-goal, tuple_hash-impl-TupleHash-v256-returns-goal,
+    tuple_hash-impl-Xof-for-TupleHashXof-squeeze-returns-goal, encode-digits-loop-rest-init-goal,
+    encode-digits-loop-rest-preserved-goal, encode-digits-returns-clause-size-goal, encode-digits-returns-goal,
+    encode-impl-KeccakState-encode_string-returns-goal, encode-impl-KeccakState-fill_block-returns-goal,
+    encode-impl-KeccakState-left_encode-returns-goal, encode-impl-KeccakState-right_encode-returns-goal
+from Rattle.tiny_keccak.crate.proofs.Encoding use
+    bytepad-after, cshake-is, digit-ends, digit-written, digits-last, fits-next, places-left, some-string,
+    tuple-more, whole-prefix, zeros-taken
+from Rattle.tiny_keccak.specs.Fips use keccak, rate
+from Rattle.tiny_keccak.specs.Internal use
+    Absorbing, CAbsorbing, CSqueezing, KAbsorbing, KEnding, KGiving, TAbsorbing, TEnding, TGiving,
+    cshake_prefix, cshake_suffix, kmac_whole
+from Rattle.tiny_keccak.specs.Sp800_185 use
+    kmac_name, tuple_name, both_empty, bytepad, digits, encode_string, encode_tuple, fill_zeros, left_encode,
+    right_encode
+from Rattle.tiny_keccak.types use state-KeccakState, cshake-CShake, kmac-Kmac, tuple_hash-TupleHash
+from native.List use drop, length, length-append, length-drop, length-set, replicate, set, take
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Digits
+
+pub encode-digits-loop-rest-init {𝓁} : encode-digits-loop-rest-init-goal {𝓁}
+unfolding replicate
+encode-digits-loop-rest-init known =
+    (omega only, omega only, refl, known.ranges.x, sym (append-nil (digits 255 known.args.x)))
+
+pub encode-digits-loop-rest-preserved {𝓁} : encode-digits-loop-rest-preserved-goal {𝓁}
+encode-digits-loop-rest-preserved known =
+    let (some, small, size, fits, so_far) = known.loop-rest.invariant in
+    let above = known.loop-rest-test.is in
+    let rest = known.loop-rest.rest in
+    let buffer = known.loop-rest.buffer in
+    let left : 1 < known.loop-rest.at = places-left rest known.loop-rest.at above some fits in
+    (omega only (left, known.at.is),
+      omega only (small, known.at.is),
+      length-set buffer known.at.result (rest % 256) ∙ size,
+      subst (λ n. n < 2 ^ (8 * known.at.result)) (sym known.rest.is)
+        (fits-next rest known.loop-rest.at known.at.result some known.at.is fits),
+      digit-written known.args.x rest buffer known.loop-rest.at known.at.result above size small some known.at.is
+        so_far
+      ∙ ap (λ n. digits (239 + known.at.result) n ++ drop known.at.result (set buffer known.at.result (rest % 256)))
+        (sym known.rest.is))
+
+pub encode-digits-returns-clause-size {𝓁} : encode-digits-returns-clause-size-goal {𝓁}
+encode-digits-returns-clause-size known =
+    length-set known.loop-rest.buffer known.at.result known.loop-rest.rest ∙ known.loop-rest.invariant.2
+
+pub encode-digits-returns {𝓁} : encode-digits-returns-goal {𝓁}
+encode-digits-returns known =
+    let (some, small, size, fits, so_far) = known.loop-rest.invariant in
+    digit-ends known.args.x known.loop-rest.rest known.loop-rest.buffer known.loop-rest.at known.at.result
+      known.loop-rest-test.is size small some known.at.is so_far
+
+-- ---- Encodings
+
+pub encode-impl-KeccakState-left_encode-returns {𝓁} : encode-impl-KeccakState-left_encode-returns-goal {𝓁}
+encode-impl-KeccakState-left_encode-returns known capacity suffix message held =
+    let d = known.digits-digits.result in
+    let value = known.digits-digits.ensures.value in
+    let piece = known.split_at.result.1.now in
+    let is_piece : piece ≡ digits 255 known.args.x = known.split_at.ensures.rest ∙ value in
+    let count : 16 - d.at ≡ length (digits 255 known.args.x) =
+      sym (sym (ap length value) ∙ length-drop d.at d.buffer ∙ ap (λ n. n - d.at) known.digits-digits.ensures.size) in
+    subst (λ it. Absorbing capacity suffix it known.args.self.new)
+      (append_assoc message [ 16 - d.at ] piece ∙ ap₂ (λ n it. message ++ n ∷ it) count is_piece)
+      (known.update-2.ensures.value capacity suffix (message ++ [ 16 - d.at ])
+        (known.update.ensures.value capacity suffix message held))
+
+pub encode-impl-KeccakState-right_encode-returns {𝓁} : encode-impl-KeccakState-right_encode-returns-goal {𝓁}
+encode-impl-KeccakState-right_encode-returns known capacity suffix message held =
+    let d = known.digits-digits.result in
+    let value = known.digits-digits.ensures.value in
+    let piece = known.split_at.result.1.now in
+    let is_piece : piece ≡ digits 255 known.args.x = known.split_at.ensures.rest ∙ value in
+    let count : 16 - d.at ≡ length (digits 255 known.args.x) =
+      sym (sym (ap length value) ∙ length-drop d.at d.buffer ∙ ap (λ n. n - d.at) known.digits-digits.ensures.size) in
+    subst (λ it. Absorbing capacity suffix it known.args.self.new)
+      (append_assoc message piece [ 16 - d.at ] ∙ ap₂ (λ n it. message ++ (it ++ [ n ])) count is_piece)
+      (known.update-2.ensures.value capacity suffix (message ++ piece)
+        (known.update.ensures.value capacity suffix message held))
+
+pub encode-impl-KeccakState-encode_string-returns {𝓁} : encode-impl-KeccakState-encode_string-returns-goal {𝓁}
+encode-impl-KeccakState-encode_string-returns known capacity suffix message held =
+    let string = known.args.string.now in
+    let bits = 8 * known.len.result in
+    subst (λ it. Absorbing capacity suffix it known.args.self.new)
+      (append_assoc message (left_encode bits) string
+        ∙ ap (λ n. message ++ (left_encode (8 * n) ++ string)) known.len.ensures.value)
+      (known.update.ensures.value capacity suffix (message ++ left_encode bits)
+        (known.left_encode.ensures.value capacity suffix message held))
+
+pub encode-impl-KeccakState-fill_block-returns {𝓁} : encode-impl-KeccakState-fill_block-returns-goal {𝓁}
+encode-impl-KeccakState-fill_block-returns known capacity suffix message held =
+    let c = known.args.self.old.taking in
+    let is_rate = held.1.is_rate in
+    let room = known.ranges.self-taking-invariant.room in
+    let rate_is = known.ranges.self-taking-invariant.rate in
+    let count = known.if-used-eq0.count in
+    let which : ((c.bufsz ≡ 0) × (count ≡ 0)) ⊎ ((c.bufsz ≢ 0) × (count ≡ c.block_size - c.bufsz)) =
+      elim known.if-used-eq0.branch [
+        | inl way ↦ inl (way.if-used-eq0.is, way.count-is)
+        | inr way ↦ inr (way.if-used-eq0.is, way.count-is ∙ way.count.is)
+      ] in
+    let piece : known.split_at.result.0.now ≡ fill_zeros (rate capacity) (length message) =
+      known.split_at.ensures.front
+      ∙ zeros-taken c.block_size held.1.blocks c.bufsz (length message) count held.1.size room rate_is.1 which
+      ∙ ap (λ n. fill_zeros n (length message)) is_rate in
+    subst (λ it. Absorbing capacity suffix (message ++ it) known.args.self.new) piece
+      (known.update.ensures.value capacity suffix message held)
+
+-- ---- cSHAKE
+
+pub cshake-impl-CShake-new-returns-then-len-eq0 {𝓁} : cshake-impl-CShake-new-returns-then-len-eq0-goal {𝓁}
+cshake-impl-CShake-new-returns-then-len-eq0 known =
+    let start = known.new.ensures.value [ 1, 1, 1, 1 ] (inr (inl (refl, refl))) in
+    let no_name : known.args.name.now ≡ [] = grind only (known.if-len-eq0.is, known.len.ensures.value) in
+    let no_custom : known.args.custom_string.now ≡ [] =
+      grind only (known.if-len-eq0-then-len-eq0.is, known.len-then-len-eq0.ensures.value) in
+    subst (λ name. Absorbing (2 * known.args.bits) (cshake_suffix name known.args.custom_string.now)
+        (cshake_prefix (2 * known.args.bits) name known.args.custom_string.now ++ []) known.new.result)
+      (sym no_name)
+      (subst (λ custom. Absorbing (2 * known.args.bits) (cshake_suffix [] custom)
+          (cshake_prefix (2 * known.args.bits) [] custom ++ []) known.new.result) (sym no_custom) start)
+
+-- With one of the strings, cSHAKE isn't SHAKE.
+pub cshake-impl-CShake-new-returns {𝓁} : cshake-impl-CShake-new-returns-goal {𝓁}
+cshake-impl-CShake-new-returns known =
+    let c = 2 * known.args.bits in
+    let r = rate c in
+    let name = known.args.name.now in
+    let custom = known.args.custom_string.now in
+    let given_one : both_empty name custom ≡ false =
+      some-string name custom
+        (elim known.not-then-len-eq0.branch [
+          | inl way ↦ inl (λ none. way.if-len-eq0.is (known.len.ensures.value ∙ none))
+          | inr way ↦ inr (λ none. way.if-len-eq0-then-len-eq0.is (way.len-then-len-eq0.ensures.value ∙ none))
+        ]) in
+    let is_rate : 200 - known.args.bits / 4 ≡ r = omega only known.requires in
+    let s1 = known.left_encode.ensures.value c [ 0, 0 ] []
+        (known.new-state.ensures.value [ 0, 0 ] (inr (inr (inr (refl, refl))))) in
+    let s2 = known.encode_string.ensures.value c [ 0, 0 ] ([] ++ left_encode (200 - known.args.bits / 4)) s1 in
+    let s3 = known.encode_string-2.ensures.value c [ 0, 0 ]
+        (([] ++ left_encode (200 - known.args.bits / 4)) ++ encode_string name) s2 in
+    let taken = ((([] ++ left_encode (200 - known.args.bits / 4)) ++ encode_string name) ++ encode_string custom) in
+    let s4 = known.fill_block.ensures.value c [ 0, 0 ] taken s3 in
+    let both = encode_string name ++ encode_string custom in
+    let is_all : taken ++ fill_zeros r (length taken) ≡ bytepad both r ++ [] =
+      ap (λ it. it ++ fill_zeros r (length it))
+        (append_assoc ([] ++ left_encode (200 - known.args.bits / 4)) (encode_string name) (encode_string custom)
+          ∙ ap (λ n. ([] ++ left_encode n) ++ both) is_rate)
+      ∙ bytepad-after [] both r (omega only (known.requires, is_rate))
+      ∙ sym (append-nil (bytepad both r)) in
+    subst (λ it. Absorbing c (cond it [ 1, 1, 1, 1 ] [ 0, 0 ]) (cond it []
+        (bytepad both r) ++ []) known.borrow-fill_block.new)
+      (sym given_one)
+      (subst (λ it. Absorbing c [ 0, 0 ] it known.borrow-fill_block.new) is_all s4)
+
+pub cshake-impl-Hasher-for-CShake-update-returns {𝓁} : cshake-impl-Hasher-for-CShake-update-returns-goal {𝓁}
+cshake-impl-Hasher-for-CShake-update-returns known v message held =
+    let prefix = cshake_prefix v.0 v.1 v.2 in
+    let suffix = cshake_suffix v.1 v.2 in
+    let next : Absorbing v.0 suffix (prefix ++ (message ++ known.args.input.now)) known.borrow-update.new =
+      subst (λ it. Absorbing v.0 suffix it known.borrow-update.new)
+        (append_assoc prefix message known.args.input.now)
+        (known.update.ensures.value v.0 suffix (prefix ++ message) held) in
+    subst (λ it. Absorbing v.0 suffix (prefix ++ (message ++ known.args.input.now)) it.state)
+      (sym known.end-self) next
+
+pub cshake-impl-Hasher-for-CShake-finalize-returns {𝓁} : cshake-impl-Hasher-for-CShake-finalize-returns-goal {𝓁}
+cshake-impl-Hasher-for-CShake-finalize-returns known = record {
+    size = ap length known.end-output ∙ known.finalize.ensures.size;
+    taken = λ v message held.
+      known.end-output
+      ∙ known.finalize.ensures.taken v.0 (cshake_suffix v.1 v.2) (cshake_prefix v.0 v.1 v.2 ++ message) held
+      ∙ cshake-is v.0 message (length known.args.output.old) v.1 v.2;
+    given = λ v message given held.
+      ap (λ it. given ++ it) known.end-output
+      ∙ known.finalize.ensures.given v.0 (cshake_suffix v.1 v.2) (cshake_prefix v.0 v.1 v.2 ++ message) given held
+      ∙ cshake-is v.0 message (length given + length known.args.output.old) v.1 v.2;
+  }
+
+pub cshake-impl-Xof-for-CShake-squeeze-returns {𝓁} : cshake-impl-Xof-for-CShake-squeeze-returns-goal {𝓁}
+cshake-impl-Xof-for-CShake-squeeze-returns known = record {
+    size = ap length known.end-output ∙ known.squeeze.ensures.size;
+    first = λ v message held.
+      subst (λ it. CSqueezing v.0 v.1 v.2 message it known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. CSqueezing v.0 v.1 v.2 message known.borrow-squeeze.new it.state) (sym known.end-self)
+          (known.squeeze.ensures.first v.0 (cshake_suffix v.1 v.2) (cshake_prefix v.0 v.1 v.2 ++ message) held));
+    next = λ v message given held.
+      subst (λ it. CSqueezing v.0 v.1 v.2 message (given ++ it) known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. CSqueezing v.0 v.1 v.2 message (given ++ known.borrow-squeeze.new) it.state)
+          (sym known.end-self)
+          (known.squeeze.ensures.next v.0 (cshake_suffix v.1 v.2) (cshake_prefix v.0 v.1 v.2 ++ message) given
+            held));
+    stream = λ v message given held.
+      held.1.output ∙ cshake-is v.0 message (length given) v.1 v.2;
+  }
+
+-- ---- KMAC
+
+pub kmac-impl-Kmac-new-returns {𝓁} : kmac-impl-Kmac-new-returns-goal {𝓁}
+kmac-impl-Kmac-new-returns known =
+    let c = 2 * known.args.bits in
+    let r = rate c in
+    let key = known.args.key.now in
+    let custom = known.args.custom_string.now in
+    let suffix = cshake_suffix kmac_name custom in
+    let before = cshake_prefix c kmac_name custom ++ [] in
+    let is_rate : 200 - known.args.bits / 4 ≡ r = omega only known.requires in
+    let whole : length before % r ≡ 0 =
+      ap (λ it. length it % r) (append-nil (cshake_prefix c kmac_name custom))
+      ∙ whole-prefix c kmac_name custom (omega only (known.requires, is_rate)) in
+    let s1 = known.left_encode.ensures.value c suffix before known.new-state.ensures.value in
+    let s2 = known.encode_string.ensures.value c suffix (before ++ left_encode (200 - known.args.bits / 4)) s1 in
+    let taken = (before ++ left_encode (200 - known.args.bits / 4)) ++ encode_string key in
+    let s3 = known.fill_block.ensures.value c suffix taken s2 in
+    let is_all : taken ++ fill_zeros r (length taken)
+        ≡ cshake_prefix c kmac_name custom ++ (bytepad (encode_string key) r ++ []) =
+      ap (λ n. let it = (before ++ left_encode n) ++ encode_string key in it ++ fill_zeros r (length it)) is_rate
+      ∙ bytepad-after before (encode_string key) r whole
+      ∙ ap₂ ◌++◌ (append-nil (cshake_prefix c kmac_name custom)) (sym (append-nil (bytepad (encode_string key) r))) in
+    subst (λ it. Absorbing c suffix it known.borrow-fill_block.new) is_all s3
+
+pub kmac-impl-Hasher-for-Kmac-update-returns {𝓁} : kmac-impl-Hasher-for-Kmac-update-returns-goal {𝓁}
+kmac-impl-Hasher-for-Kmac-update-returns known v message held =
+    let prefix = cshake_prefix v.0 kmac_name v.2 in
+    let suffix = cshake_suffix kmac_name v.2 in
+    let key = bytepad (encode_string v.1) (rate v.0) in
+    let input = known.args.input.now in
+    subst (λ it. KAbsorbing v.0 v.1 v.2 (message ++ input) it.state) (sym known.end-self)
+      (subst (λ it. Absorbing v.0 suffix it known.borrow-update.new)
+        (append_assoc prefix (key ++ message) input ∙ ap (λ it. prefix ++ it) (append_assoc key message input))
+        (known.update.ensures.value v.0 suffix (prefix ++ (key ++ message)) held))
+
+pub kmac-impl-Hasher-for-Kmac-finalize-returns {𝓁} : kmac-impl-Hasher-for-Kmac-finalize-returns-goal {𝓁}
+kmac-impl-Hasher-for-Kmac-finalize-returns known = record {
+    size = ap length known.end-output ∙ known.finalize.ensures.size;
+    taken = λ v message held.
+      let prefix = cshake_prefix v.0 kmac_name v.2 in
+      let suffix = cshake_suffix kmac_name v.2 in
+      let key = bytepad (encode_string v.1) (rate v.0) in
+      let bits = 8 * known.len.result in
+      let n = length known.args.output.old in
+      known.end-output
+      ∙ known.finalize.ensures.taken v.0 suffix ((prefix ++ (key ++ message)) ++ right_encode bits)
+        (known.right_encode.ensures.value v.0 suffix (prefix ++ (key ++ message)) held)
+      ∙ ap (λ it. keccak v.0 it suffix n)
+        (append_assoc prefix (key ++ message) (right_encode bits)
+        ∙ ap (λ it. prefix ++ ((key ++ message) ++ right_encode (8 * it))) known.len.ensures.value)
+      ∙ cshake-is v.0 ((key ++ message) ++ right_encode (8 * n)) n kmac_name v.2;
+    given = λ v message given held. absurd held;
+  }
+
+pub kmac-impl-IntoXof-for-Kmac-into_xof-returns {𝓁} : kmac-impl-IntoXof-for-Kmac-into_xof-returns-goal {𝓁}
+kmac-impl-IntoXof-for-Kmac-into_xof-returns known c key custom message held =
+    let prefix = cshake_prefix c kmac_name custom in
+    let suffix = cshake_suffix kmac_name custom in
+    let whole = bytepad (encode_string key) (rate c) ++ message in
+    subst (λ it. Absorbing c suffix it known.borrow-right_encode.new)
+      (append_assoc prefix whole (right_encode 0))
+      (known.right_encode.ensures.value c suffix (prefix ++ whole) held)
+
+pub kmac-impl-Xof-for-KmacXof-squeeze-returns {𝓁} : kmac-impl-Xof-for-KmacXof-squeeze-returns-goal {𝓁}
+kmac-impl-Xof-for-KmacXof-squeeze-returns known = record {
+    size = ap length known.end-output ∙ known.squeeze.ensures.size;
+    first = λ v message held.
+      subst (λ it. KGiving v.0 v.1 v.2 message it known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. KGiving v.0 v.1 v.2 message known.borrow-squeeze.new it.state) (sym known.end-self)
+          (known.squeeze.ensures.first v.0 (cshake_suffix kmac_name v.2)
+              (cshake_prefix v.0 kmac_name v.2 ++ kmac_whole v.0 v.1 message) held));
+    next = λ v message given held.
+      subst (λ it. KGiving v.0 v.1 v.2 message (given ++ it) known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. KGiving v.0 v.1 v.2 message (given ++ known.borrow-squeeze.new) it.state) (sym known.end-self)
+          (known.squeeze.ensures.next v.0 (cshake_suffix kmac_name v.2)
+              (cshake_prefix v.0 kmac_name v.2 ++ kmac_whole v.0 v.1 message) given held));
+    stream = λ v message given held.
+      held.1.output ∙ cshake-is v.0 (kmac_whole v.0 v.1 message) (length given) kmac_name v.2;
+  }
+
+-- ---- TupleHash
+
+pub tuple_hash-impl-TupleHash-v128-returns {𝓁} : tuple_hash-impl-TupleHash-v128-returns-goal {𝓁}
+tuple_hash-impl-TupleHash-v128-returns known = known.new.ensures.value
+
+pub tuple_hash-impl-TupleHash-v256-returns {𝓁} : tuple_hash-impl-TupleHash-v256-returns-goal {𝓁}
+tuple_hash-impl-TupleHash-v256-returns known = known.new.ensures.value
+
+pub tuple_hash-impl-Hasher-for-TupleHash-update-returns {𝓁} :
+    tuple_hash-impl-Hasher-for-TupleHash-update-returns-goal {𝓁}
+tuple_hash-impl-Hasher-for-TupleHash-update-returns known v tuple held =
+    let prefix = cshake_prefix v.0 tuple_name v.1 in
+    let suffix = cshake_suffix tuple_name v.1 in
+    let input = known.args.input.now in
+    subst (λ it. TAbsorbing v.0 v.1 (tuple ++ [ input ]) it.state) (sym known.end-self)
+      (subst (λ it. Absorbing v.0 suffix it known.borrow-encode_string.new)
+        (append_assoc prefix (encode_tuple tuple) (encode_string input)
+        ∙ ap (λ it. prefix ++ it) (sym (tuple-more tuple input)))
+        (known.encode_string.ensures.value v.0 suffix (prefix ++ encode_tuple tuple) held))
+
+pub tuple_hash-impl-Hasher-for-TupleHash-finalize-returns {𝓁} :
+    tuple_hash-impl-Hasher-for-TupleHash-finalize-returns-goal {𝓁}
+tuple_hash-impl-Hasher-for-TupleHash-finalize-returns known = record {
+    size = ap length known.end-output ∙ known.finalize.ensures.size;
+    taken = λ v tuple held.
+      let prefix = cshake_prefix v.0 tuple_name v.1 in
+      let suffix = cshake_suffix tuple_name v.1 in
+      let whole = encode_tuple tuple in
+      let bits = 8 * known.len.result in
+      let n = length known.args.output.old in
+      known.end-output
+      ∙ known.finalize.ensures.taken v.0 suffix ((prefix ++ whole) ++ right_encode bits)
+        (known.right_encode.ensures.value v.0 suffix (prefix ++ whole) held)
+      ∙ ap (λ it. keccak v.0 it suffix n)
+        (append_assoc prefix whole (right_encode bits)
+        ∙ ap (λ it. prefix ++ (whole ++ right_encode (8 * it))) known.len.ensures.value)
+      ∙ cshake-is v.0 (whole ++ right_encode (8 * n)) n tuple_name v.1;
+    given = λ v tuple given held. absurd held;
+  }
+
+pub tuple_hash-impl-IntoXof-for-TupleHash-into_xof-returns {𝓁} :
+    tuple_hash-impl-IntoXof-for-TupleHash-into_xof-returns-goal {𝓁}
+tuple_hash-impl-IntoXof-for-TupleHash-into_xof-returns known c custom tuple held =
+    let prefix = cshake_prefix c tuple_name custom in
+    let suffix = cshake_suffix tuple_name custom in
+    subst (λ it. Absorbing c suffix it known.borrow-right_encode.new)
+      (append_assoc prefix (encode_tuple tuple) (right_encode 0))
+      (known.right_encode.ensures.value c suffix (prefix ++ encode_tuple tuple) held)
+
+pub tuple_hash-impl-Xof-for-TupleHashXof-squeeze-returns {𝓁} :
+    tuple_hash-impl-Xof-for-TupleHashXof-squeeze-returns-goal {𝓁}
+tuple_hash-impl-Xof-for-TupleHashXof-squeeze-returns known = record {
+    size = ap length known.end-output ∙ known.squeeze.ensures.size;
+    first = λ v message held.
+      subst (λ it. TGiving v.0 v.1 message it known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. TGiving v.0 v.1 message known.borrow-squeeze.new it.state) (sym known.end-self)
+          (known.squeeze.ensures.first v.0 (cshake_suffix tuple_name v.1) (cshake_prefix v.0 tuple_name v.1 ++
+              (encode_tuple message ++ right_encode 0)) held));
+    next = λ v message given held.
+      subst (λ it. TGiving v.0 v.1 message (given ++ it) known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. TGiving v.0 v.1 message (given ++ known.borrow-squeeze.new) it.state) (sym known.end-self)
+          (known.squeeze.ensures.next v.0 (cshake_suffix tuple_name v.1) (cshake_prefix v.0 tuple_name v.1 ++
+              (encode_tuple message ++ right_encode 0)) given held));
+    stream = λ v message given held.
+      held.1.output ∙ cshake-is v.0 (encode_tuple message ++ right_encode 0) (length given) tuple_name v.1;
+  }

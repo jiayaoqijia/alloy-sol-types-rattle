@@ -1,0 +1,108 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Signed numbers as words: two's complement, by the parts of an integer.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Signed ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some
+from RattleIntegers.Integer use neg_ℤ, negative_part, negsuc, pos, positive_part, ℤ, ◌+ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use negative_part-add, positive_part-neg
+from native.Bits use two-pow-le-two-pow
+from Rattle.alloy_sol_types.specs use in_bits, twos, word
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.alloy_sol_types.crate.needs as needs
+from native.List use elements, lengths
+from native.Nat use div-add-mod
+from std.List use append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub twos-pos : (x : ℤ) → pos 0 ≤ℤ x → twos x ≡ positive_part x
+twos-pos (pos n) _ = refl
+twos-pos (negsuc n) h = absurd (grind_qf only (h))
+
+pub size-of : (m : ℕ) → positive_part (neg_ℤ (negsuc m +ℤ pos 1)) ≡ m
+size-of m = positive_part-neg (negsuc m +ℤ pos 1) ∙ (negative_part-add (negsuc m) (pos 1) ∙ omega)
+
+pub twos-neg : (x : ℤ) → x <ℤ pos 0 → twos x ≡ 2 ^ 256 - 1 - positive_part (neg_ℤ (x +ℤ pos 1))
+twos-neg (pos n) h = absurd (grind_qf only (h))
+twos-neg (negsuc m) _ = let s = size-of m in omega only (s)
+
+pub signed-put_signed-returns {𝓁} : needs.signed-put_signed-returns-goal {𝓁}
+signed-put_signed-returns known = elim known.if-x-ge0.branch [
+    inl way ↦ way.put_word.ensures.value ∙ ap (λ n. known.args.out.old ++ word n) (sym (twos-pos known.args.x way.if-x-ge0.is))
+  | inr way ↦
+      let t = twos-neg known.args.x way.if-x-ge0.is in
+      let v : way.new-word.result ≡ twos known.args.x =
+        way.new-word.ensures.value
+          ∙ omega only (way.size.is, way.size.range, way.low.is, div-add-mod way.low.result 18446744073709551616, t) in
+      let bytes : way.to_be_bytes.result ≡ word (twos known.args.x) = way.to_be_bytes.ensures.value ∙ ap word v in
+      grind (with_elements, elements, lengths, append-nil, append_assoc, bytes)
+  ]
+
+pub half-is : (bits : ℕ) → 1 ≤ bits → bits ≤ 128 → ((1 * 2 ^ (bits - 1)) % 2 ^ 128 ≡ 2 ^ (bits - 1)) × (2 ^ (bits - 1) ≤ 2 ^ 127)
+half-is bits low high =
+    let p = two-pow-le-two-pow (bits - 1) 127 (omega only (high)) in
+    (grind only (p), p)
+
+pub not-signed : (bits n : ℕ) (x : ℤ) → n < 2 ^ 256 → bits ≤ 128 → in_bits bits x → twos x ≡ n →
+    ((n < 2 ^ 128) × (2 ^ (bits - 1) ≤ n))
+    ⊎ ((2 ^ 128 ≤ n) × (n < 2 ^ 256 - 2 ^ 128))
+    ⊎ ((2 ^ 256 - 2 ^ 128 ≤ n) × (n - (2 ^ 256 - 2 ^ 128) ≤ 340282366920938463463374607431768211455 - 2 ^ (bits - 1)))
+    → ⊥
+not-signed bits n (pos m) below small fits same cases =
+    let p = two-pow-le-two-pow (bits - 1) 127 (omega only (small)) in
+    elim cases [
+        inl a ↦ omega only (a, fits, same)
+      | inr rest ↦ elim rest [ inl b ↦ omega only (b, fits, same, p) | inr c ↦ omega only (c, fits, same, p) ]
+    ]
+not-signed bits n (negsuc m) below small fits same cases =
+    let p = two-pow-le-two-pow (bits - 1) 127 (omega only (small)) in
+    elim cases [
+        inl a ↦ omega only (a, fits, same, p)
+      | inr rest ↦ elim rest [ inl b ↦ omega only (b, fits, same, p) | inr c ↦ omega only (c, fits, same, p) ]
+    ]
+
+pub signed-signed_of-cast-result {𝓁} : needs.signed-signed_of-cast-result-goal {𝓁}
+signed-signed_of-cast-result known =
+    let h = half-is known.args.bits known.requires.0 known.requires.1 in
+    grind (known.half.is, known.if-v-half.is, h.0, h.1)
+
+pub signed-signed_of-cast-size {𝓁} : needs.signed-signed_of-cast-size-goal {𝓁}
+signed-signed_of-cast-size known =
+    let h = half-is known.args.bits known.requires.0 known.requires.1 in
+    grind (known.half.is, known.if-v.is, known.ranges-v.v, h.0, h.1)
+
+pub signed-signed_of-returns-clause-missing {𝓁} : needs.signed-signed_of-returns-clause-missing-goal {𝓁}
+signed-signed_of-returns-clause-missing known none x fits same =
+    let h = half-is known.args.bits known.requires.0 known.requires.1 in
+    let n = known.args.n.now in
+    let below = known.bounded.ensures.value in
+    let no = not-signed known.args.bits n x below known.requires.1 fits same in
+    elim known.match-to_u128.branch [
+        inl way ↦
+          let v : way.in-Some.field-0 ≡ n = grind (known.to_u128.ensures.value, way.in-Some.is) in
+          let small : n < 2 ^ 128 = grind (known.to_u128.ensures.value, way.in-Some.is) in
+          elim way.if-v-half.branch [
+              inl got ↦ absurd (grind_qf only (none, way.value-is, got.value-is))
+            | inr miss ↦ no (inl (small, omega only (miss.if-v-half.is, known.half.is, h.0, v)))
+          ]
+      | inr way ↦
+          let large : 2 ^ 128 ≤ n = grind (known.to_u128.ensures.value, way.in-None.is) in
+          elim way.match-high_ones.branch [
+              inl got ↦
+                let v : got.in-Some-high_ones.field-0 ≡ n - (2 ^ 256 - 2 ^ 128) =
+                  grind (way.high_ones.ensures.value, got.in-Some-high_ones.is) in
+                let top : 2 ^ 256 - 2 ^ 128 ≤ n = grind (way.high_ones.ensures.value, got.in-Some-high_ones.is) in
+                elim got.if-v.branch [
+                    inl hit ↦ absurd (grind_qf only (none, way.value-is, got.value-is, hit.value-is))
+                  | inr nope ↦ no (inr (inr (top, omega only (nope.if-v.is, known.half.is, h.0, v))))
+                ]
+            | inr got ↦
+                let low : n < 2 ^ 256 - 2 ^ 128 = grind (way.high_ones.ensures.value, got.in-None-high_ones.is) in
+                no (inr (inl (large, low)))
+          ]
+    ]

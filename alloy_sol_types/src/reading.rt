@@ -1,0 +1,68 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Takes words and bytes from the front of the input.
+
+use word::U256;
+
+ghost { from native.List use get_elem?, length, replicate };
+
+/// The first word, as a number. `input` moves past it.
+#[inline]
+pub(crate) fn take_word(input: &mut &[u8]) -> Option<U256>
+    ensures found { (n : _) → result ≡ Some n → (input.old.now ≡ specs.word n ++ input.new.now) × (n < 2 ^ 256) }
+    ensures only {
+        (n : _) → result ≡ Some n → (m : ℕ) (rest : List ℕ) → m < 2 ^ 256 → input.old.now ≡ specs.word m ++ rest →
+        (n ≡ m) × (input.new.now ≡ rest)
+    }
+    ensures missing { result ≡ None → (m : ℕ) (rest : List ℕ) → input.old.now ≢ specs.word m ++ rest }
+{
+    match take_bytes(input, 32) {
+        Some(bytes) => Some(U256::read(bytes, 0)),
+        None => None,
+    }
+}
+
+/// `count` zeros. `input` moves past them.
+pub(crate) fn take_zeros(input: &mut &[u8], count: usize) -> bool
+    ensures found { result ≡ true → input.old.now ≡ replicate count 0 ++ input.new.now }
+    ensures missing { result ≡ false → (rest : List ℕ) → input.old.now ≢ replicate count 0 ++ rest }
+{
+    let data = *input;
+    if data.len() < count {
+        return false;
+    }
+    let mut i = 0;
+    while i < count {
+        if data[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    let (_, rest) = data.split_at(count);
+    *input = rest;
+    true
+}
+
+/// The first `size` bytes. `buf` moves past them.
+#[inline]
+pub(crate) fn take_bytes<'a>(buf: &mut &'a [u8], size: usize) -> Option<&'a [u8]>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (buf.old.now ≡ it.now ++ buf.new.now) × (length it.now ≡ size)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (bytes rest : List ℕ) → length bytes ≡ size → buf.old.now ≡ bytes ++ rest →
+        (it.now ≡ bytes) × (buf.new.now ≡ rest)
+    }
+    ensures missing { result ≡ None → length buf.old.now < size }
+{
+    let input = *buf;
+    if input.len() < size {
+        return None;
+    }
+    let (front, rest) = input.split_at(size);
+    *buf = rest;
+    Some(front)
+}
+

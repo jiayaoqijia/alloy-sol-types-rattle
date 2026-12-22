@@ -1,0 +1,60 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Numbers of 256 bits, as far as RLP needs them: from and to digits and bytes, their length, and `==`
+//!
+//! A clause sees such a number as the number that it is.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bits;
+mod bytes;
+mod keys;
+
+use std::marker::Model;
+
+/// Four digits of 64 bits, the lowest first
+#[derive(Clone, Copy)]
+pub struct U256 {
+    w0: u64,
+    w1: u64,
+    w2: u64,
+    w3: u64,
+}
+
+impl Model for U256 {
+    ghost Value = { ℕ };
+    ghost U256 = { λ w0 w1 w2 w3. specs.number w0 w1 w2 w3 };
+}
+
+impl U256 {
+    #[inline]
+    pub const fn new(w0: u64, w1: u64, w2: u64, w3: u64) -> U256
+        ensures { result ≡ specs.number w0 w1 w2 w3 }
+    {
+        U256 { w0, w1, w2, w3 }
+    }
+
+    #[inline]
+    pub const fn from_u64(n: u64) -> U256
+        ensures { result ≡ n }
+    {
+        U256 { w0: n, w1: 0, w2: 0, w3: 0 }
+    }
+
+    #[inline]
+    pub fn is(&self, other: &U256) -> bool
+        ensures { result ≡ eqb self.now other.now }
+    {
+        self.w0 == other.w0 && self.w1 == other.w1 && self.w2 == other.w2 && self.w3 == other.w3
+    }
+
+    /// Every number of this type is below 2^256. A proof that needs it gets it by calling this, which does nothing.
+    #[inline(always)]
+    pub fn bounded(&self)
+        ensures { self.now < 2 ^ 256 }
+    {
+        let _w0 = self.w0;
+    }
+}

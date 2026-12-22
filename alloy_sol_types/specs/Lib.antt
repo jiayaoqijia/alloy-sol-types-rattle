@@ -1,0 +1,11 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Encoding` says which bytes the ABI encoding has for a value of each type. `Items` says what it means to read and
+-- write a value of a type. Contracts mention nothing else. A reviewer can skip `Lemmas`.
+
+pub mod Encoding
+pub from Encoding use *
+pub mod Items
+pub from Items use *
+pub mod Lemmas

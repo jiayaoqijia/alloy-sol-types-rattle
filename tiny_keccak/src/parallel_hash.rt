@@ -1,0 +1,169 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The hash function `ParallelHash` of NIST SP 800-185. As in the crate, one thread does all the work.
+
+use crate::cshake::CShake;
+use crate::state::KeccakState;
+use crate::traits::{Hasher, IntoXof, Xof};
+
+/// A message that ParallelHash is taking.
+#[derive(Clone, Copy)]
+pub struct ParallelHash {
+    /// Takes the hashes of the blocks.
+    pub(crate) state: KeccakState,
+    /// Takes the block that isn't full.
+    pub(crate) inner: KeccakState,
+    pub(crate) block_size: usize,
+    /// How many bytes of its block `inner` has
+    pub(crate) used: usize,
+    pub(crate) bits: usize,
+    /// How many blocks were hashed
+    pub(crate) blocks: u128,
+    ghost room: { used < block_size },
+    ghost strength: { (128 ≤ bits) × (bits ≤ 256) × (bits % 32 ≡ 0) },
+}
+
+/// Appends the hash of one block to a message.
+fn put_hash(state: &mut KeccakState, block: KeccakState, bits: usize)
+    requires { (128 ≤ bits) × (bits ≤ 256) × (bits % 32 ≡ 0) }
+    ensures {
+        (capacity : ℕ) (suffix message part : List ℕ) →
+          specs.Absorbing capacity suffix message state.old →
+          specs.Absorbing (2 * bits) [ 1, 1, 1, 1 ] part block →
+          specs.Absorbing capacity suffix (message ++ specs.cshake (2 * bits) part (2 * bits / 8) [] []) state.new
+    }
+{
+    let mut hash = [0; 64];
+    block.finalize(hash.split_at_mut(bits / 4).0);
+    state.update(hash.split_at(bits / 4).0);
+}
+
+impl ParallelHash {
+    /// ParallelHash128 with a customization string, and blocks of `block_size` bytes
+    pub fn v128(custom_string: &[u8], block_size: usize) -> ParallelHash
+        requires { 0 < block_size }
+        ensures { specs.PAbsorbs 256 block_size custom_string.now [] result }
+    {
+        ParallelHash::new(custom_string, block_size, 128)
+    }
+
+    /// ParallelHash256
+    pub fn v256(custom_string: &[u8], block_size: usize) -> ParallelHash
+        requires { 0 < block_size }
+        ensures { specs.PAbsorbs 512 block_size custom_string.now [] result }
+    {
+        ParallelHash::new(custom_string, block_size, 256)
+    }
+
+    fn new(custom_string: &[u8], block_size: usize, bits: usize) -> ParallelHash
+        requires { 0 < block_size }
+        requires strength { (128 ≤ bits) × (bits ≤ 256) × (bits % 32 ≡ 0) }
+        ensures { specs.PAbsorbs (2 * bits) block_size custom_string.now [] result }
+    {
+        let mut state = CShake::new(b"ParallelHash", custom_string, bits).state;
+        state.left_encode(block_size as u128);
+        ParallelHash {
+            state,
+            inner: KeccakState::new(0x1f, bits),
+            block_size,
+            used: 0,
+            bits,
+            blocks: 0,
+        }
+    }
+
+    /// Hashes the last block, and appends how many there were.
+    fn end(self) -> KeccakState
+        ensures {
+            (c b : ℕ) (custom message : List ℕ) →
+              specs.PAbsorbs c b custom message self →
+              specs.CAbsorbing c specs.parallel_name custom (specs.parallel_whole c b message) result
+        }
+    {
+        let mut state = self.state;
+        let mut blocks = self.blocks;
+        if self.used != 0 {
+            put_hash(&mut state, self.inner, self.bits);
+            blocks = blocks.wrapping_add(1);
+        }
+        state.right_encode(blocks);
+        state
+    }
+}
+
+impl Hasher for ParallelHash {
+    /// The capacity in bits, the size of a block, and the customization string
+    ghost Variant = { ℕ × ℕ × List ℕ };
+    ghost Message = { List ℕ };
+    ghost append = { λ message input. message ++ input };
+    ghost Absorbing = { λ v message hasher. specs.PAbsorbs v.0 v.1 v.2 message hasher };
+    /// Never: only `ParallelHashXof` has a `squeeze`.
+    ghost Squeezing = { λ v message given hasher. ⊥ };
+    ghost output_of = { λ v message n. specs.parallel_hash_counted v.0 message v.1 n v.2 };
+
+    fn update(&mut self, input: &[u8]) {
+        let mut hasher = *self;
+        let mut rest = input;
+        'blocks: while hasher.block_size - hasher.used <= rest.len() {
+            let (first, others) = rest.split_at(hasher.block_size - hasher.used);
+            let mut inner = hasher.inner;
+            inner.update(first);
+            let mut state = hasher.state;
+            put_hash(&mut state, inner, hasher.bits);
+            hasher = ParallelHash {
+                state,
+                inner: KeccakState::new(0x1f, hasher.bits),
+                block_size: hasher.block_size,
+                used: 0,
+                bits: hasher.bits,
+                blocks: hasher.blocks.wrapping_add(1),
+            };
+            rest = others;
+        }
+        hasher.inner.update(rest);
+        hasher.used += rest.len();
+        *self = hasher;
+    }
+
+    fn finalize(self, output: &mut [u8]) {
+        let mut state = self.end();
+        state.right_encode(8 * output.len() as u128);
+        state.finalize(output);
+    }
+}
+
+/// The output of [`ParallelHash`] without a length, in pieces.
+#[derive(Clone, Copy)]
+pub struct ParallelHashXof {
+    pub(crate) state: KeccakState,
+}
+
+impl IntoXof for ParallelHash {
+    type Xof = ParallelHashXof;
+
+    ghost Becomes = {
+        λ hasher xof.
+          (c b : ℕ) (custom message : List ℕ) →
+            specs.PAbsorbs c b custom message hasher → specs.PEnding c b custom message xof.state
+    };
+
+    fn into_xof(self) -> ParallelHashXof {
+        let mut state = self.end();
+        state.right_encode(0);
+        ParallelHashXof { state }
+    }
+}
+
+impl Xof for ParallelHashXof {
+    /// The capacity in bits, the size of a block, and the customization string
+    ghost Variant = { ℕ × ℕ × List ℕ };
+    ghost Message = { List ℕ };
+    ghost Ready = { λ v message xof. specs.PEnding v.0 v.1 v.2 message xof.state };
+    ghost Gave = { λ v message given xof. specs.PGiving v.0 v.1 v.2 message given xof.state };
+    ghost stream_of = { λ v message n. specs.parallel_hash_xof_counted v.0 message v.1 n v.2 };
+
+    fn squeeze(&mut self, output: &mut [u8]) {
+        self.state.squeeze(output);
+    }
+}

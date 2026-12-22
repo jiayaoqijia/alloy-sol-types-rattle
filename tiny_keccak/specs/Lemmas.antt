@@ -1,0 +1,147 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts for callers, and for a reader who checks the definitions of SP 800-185.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tiny_keccak.specs.Fips use keccak
+from Rattle.tiny_keccak.specs.Internal use parallel_hash_counted, parallel_hash_xof_counted
+from Rattle.tiny_keccak.specs.Sp800_185 use
+    block_count, block_hashes, cshake, digits, left_encode, parallel_hash, parallel_hash_xof, parallel_name,
+    right_encode
+from native.Bool use ltb
+from native.List use length, length-append
+from native.Nat use div-add-mod, div-le_self, mod-eq_of_lt, mod-lt, pow-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- ParallelHash counts its blocks modulo 2^128. No message that anyone can store has more bytes than that.
+
+count-small : (b : ℕ) (message : List ℕ) → 0 < b → length message < 2 ^ 128 →
+    block_count b message % 2 ^ 128 ≡ block_count b message
+count-small b message some small =
+    let bound : b * block_count b message ≤ length message + b - 1 =
+      omega only (div-add-mod (length message + b - 1) b) in
+    mod-eq_of_lt (go b (block_count b message) (length message) some small bound)
+  where
+    go : (b count size : ℕ) → 0 < b → size < 2 ^ 128 → b * count ≤ size + b - 1 → count < 2 ^ 128
+    go b zero size some small bound = omega only
+    go zero (suc count) size some small bound = absurd (omega only some)
+    go (suc b) (suc count) size some small bound =
+        let much : count ≤ suc b * count = omega only in
+        omega only (much, small, bound)
+
+pub counted-is : (c : ℕ) (message : List ℕ) (b n : ℕ) (custom : List ℕ) → 0 < b → length message < 2 ^ 128 →
+    parallel_hash_counted c message b n custom ≡ parallel_hash c message b n custom
+counted-is c message b n custom some small =
+    ap (λ count.
+        cshake c
+          (left_encode b ++ block_hashes c b message (block_count b message) ++ right_encode count
+            ++ right_encode (8 * n))
+          n parallel_name custom)
+      (count-small b message some small)
+
+pub counted-xof-is : (c : ℕ) (message : List ℕ) (b n : ℕ) (custom : List ℕ) → 0 < b →
+    length message < 2 ^ 128 → parallel_hash_xof_counted c message b n custom ≡ parallel_hash_xof c message b n custom
+counted-xof-is c message b n custom some small =
+    ap (λ count.
+        cshake c
+          (left_encode b ++ block_hashes c b message (block_count b message) ++ right_encode count
+            ++ right_encode 0)
+          n parallel_name custom)
+      (count-small b message some small)
+
+-- Section 3.3: without a name and a customization string, cSHAKE is SHAKE.
+pub cshake-is_shake : (c : ℕ) (message : List ℕ) (n : ℕ) → cshake c message n [] [] ≡ keccak c message [ 1, 1, 1, 1 ] n
+cshake-is_shake c message n = refl
+
+-- ---- Section 2.3.1 describes `digits x` without a computation: they are base-256 digits, their value is x, and
+-- there are n of them for the smallest n above 0 with x < 256 ^ n.
+
+-- The number that digits make after those of `high`
+abbrev pub value : ℕ → List ℕ → ℕ
+value high [] = high
+value high (d ∷ rest) = value (high * 256 + d) rest
+
+abbrev pub AllBytes : List ℕ → Type 0
+AllBytes [] = 0 ≤ 0
+AllBytes (d ∷ rest) = (d < 256) × AllBytes rest
+
+value-last : (high : ℕ) (ds : List ℕ) (d : ℕ) → value high (ds ++ [ d ]) ≡ value high ds * 256 + d
+value-last high [] d = refl
+value-last high (x ∷ ds) d = value-last (high * 256 + x) ds d
+
+bytes-last : (ds : List ℕ) (d : ℕ) → AllBytes ds → d < 256 → AllBytes (ds ++ [ d ])
+bytes-last [] d _ small = (small, omega only)
+bytes-last (x ∷ ds) d (first, rest) small = (first, bytes-last ds d rest small)
+
+split : (more x : ℕ) →
+    ((x < 256) × (digits (suc more) x ≡ [ x ]))
+    ⊎ ((256 ≤ x) × (digits (suc more) x ≡ digits more (x / 256) ++ [ x % 256 ]))
+split more x = go (ltb x 256) refl
+  where
+    go : (b : Bool) → ltb x 256 ≡ b →
+        ((x < 256) × (cond (ltb x 256) [ x ] (digits more (x / 256) ++ [ x % 256 ]) ≡ [ x ]))
+        ⊎ ((256 ≤ x)
+          × (cond (ltb x 256) [ x ] (digits more (x / 256) ++ [ x % 256 ]) ≡ digits more (x / 256) ++ [ x % 256 ]))
+    go true is = inl (grind only is, ap (λ b. cond b [ x ] (digits more (x / 256) ++ [ x % 256 ])) is)
+    go false is = inr (grind only is, ap (λ b. cond b [ x ] (digits more (x / 256) ++ [ x % 256 ])) is)
+
+power : (n : ℕ) → 256 ^ suc n ≡ 256 ^ n * 256
+power n = ap (λ k. 256 ^ k) {x = suc n} {y = n + 1} (omega only) ∙ pow-add 256 n 1
+
+pub digits-value : (more x : ℕ) → value 0 (digits more x) ≡ x
+digits-value zero x = omega only
+digits-value (suc more) x = elim (split more x) [
+  | inl (_, is) ↦ ap (value 0) is ∙ omega only
+  | inr (_, is) ↦
+    ap (value 0) is ∙ value-last 0 (digits more (x / 256)) (x % 256)
+    ∙ ap (λ n. n * 256 + x % 256) (digits-value more (x / 256)) ∙ omega only
+]
+
+pub digits-bytes : (more x : ℕ) → x < 256 ^ suc more → AllBytes (digits more x)
+digits-bytes zero x small = (omega only small, omega only)
+digits-bytes (suc more) x small = elim (split more x) [
+  | inl (below, is) ↦ subst AllBytes (sym is) (below, omega only)
+  | inr (_, is) ↦
+    let step : 256 ^ suc (suc more) ≡ 256 ^ suc more * 256 = power (suc more) in
+    subst AllBytes (sym is)
+      (bytes-last (digits more (x / 256)) (x % 256)
+        (digits-bytes more (x / 256) (omega only (small, step))) (omega only))
+]
+
+one-more : (ds : List ℕ) (x d : ℕ) → 256 ≤ x → x / 256 < 256 ^ length ds →
+    (length ds ≡ 1) ⊎ (256 ^ (length ds - 1) ≤ x / 256) →
+    (x < 256 ^ length (ds ++ [ d ]))
+    × ((length (ds ++ [ d ]) ≡ 1) ⊎ (256 ^ (length (ds ++ [ d ]) - 1) ≤ x))
+one-more ds x d above enough least =
+    let size : length (ds ++ [ d ]) ≡ suc (length ds) = length-append ds [ d ] ∙ omega only in
+    subst (λ n. (x < 256 ^ n) × ((n ≡ 1) ⊎ (256 ^ (n - 1) ≤ x))) (sym size)
+      (omega only (enough, power (length ds)), inr (go (length ds) enough least))
+  where
+    go : (n : ℕ) → x / 256 < 256 ^ n → (n ≡ 1) ⊎ (256 ^ (n - 1) ≤ x / 256) → 256 ^ (suc n - 1) ≤ x
+    go zero enough least = omega only above
+    go (suc m) enough (inl one) =
+        subst (λ k. 256 ^ k ≤ x) {x = 1} {y = suc (suc m) - 1} (omega only one) (omega only above)
+    go (suc m) enough (inr least') =
+        let least : 256 ^ m ≤ x / 256 = subst (λ k. 256 ^ k ≤ x / 256) {x = suc m - 1} {y = m} (omega only) least' in
+        subst (λ k. 256 ^ k ≤ x) {x = suc m} {y = suc (suc m) - 1} (omega only) (omega only (least, power m))
+
+-- n digits are enough, and one less isn't.
+pub digits-fewest : (more x : ℕ) → x < 256 ^ suc more →
+    (x < 256 ^ length (digits more x))
+    × ((length (digits more x) ≡ 1) ⊎ (256 ^ (length (digits more x) - 1) ≤ x))
+digits-fewest zero x small = (small, inl refl)
+digits-fewest (suc more) x small = elim (split more x) [
+  | inl (below, is) ↦
+    subst (λ it. (x < 256 ^ length it) × ((length it ≡ 1) ⊎ (256 ^ (length it - 1) ≤ x))) (sym is)
+      (below, inl refl)
+  | inr (above, is) ↦
+    let ds = digits more (x / 256) in
+    let step : 256 ^ suc (suc more) ≡ 256 ^ suc more * 256 = power (suc more) in
+    let fewer = digits-fewest more (x / 256) (omega only (small, step)) in
+    subst (λ it. (x < 256 ^ length it) × ((length it ≡ 1) ⊎ (256 ^ (length it - 1) ≤ x))) (sym is)
+      (one-more ds x (x % 256) above fewer.0 fewer.1)
+]

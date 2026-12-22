@@ -1,0 +1,50 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Tuples of any length: their places and data, a part at a time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.alloy_sol_types.specs use head_of, headlen, heads_of, places_of, tail_of, tails_of, word
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub places-snoc : (ps : List (Bool × List ℕ)) (p : Bool × List ℕ)
+    → places_of (ps ++ [ p ]) ≡ places_of ps + headlen p.0 p.1
+places-snoc [] p = omega
+places-snoc (q ∷ qs) p = let ih = places-snoc qs p in omega only (ih)
+
+pub tails-snoc : (ps : List (Bool × List ℕ)) (p : Bool × List ℕ)
+    → tails_of (ps ++ [ p ]) ≡ tails_of ps ++ tail_of p.0 p.1
+tails-snoc [] p = append-nil (tail_of p.0 p.1)
+tails-snoc (q ∷ qs) p =
+    ap (λ l. tail_of q.0 q.1 ++ l) (tails-snoc qs p) ∙ sym (append_assoc (tail_of q.0 q.1) (tails_of qs) (tail_of p.0 p.1))
+
+pub heads-snoc : (at : ℕ) (ps : List (Bool × List ℕ)) (p : Bool × List ℕ)
+    → heads_of at (ps ++ [ p ]) ≡ heads_of at ps ++ head_of p.0 (at + length (tails_of ps)) p.1
+heads-snoc at [] p = let z : at + 0 ≡ at = omega in append-nil (head_of p.0 at p.1) ∙ ap (λ a. head_of p.0 a p.1) (sym z)
+heads-snoc at (q ∷ qs) p =
+    let a2 = at + length (tail_of q.0 q.1) in
+    let ih = heads-snoc a2 qs p in
+    let sizes = length-append (tail_of q.0 q.1) (tails_of qs) in
+    let same : a2 + length (tails_of qs) ≡ at + length (tails_of (q ∷ qs)) = omega only (sizes) in
+    ap (λ l. head_of q.0 at q.1 ++ l) (ih ∙ ap (λ a. heads_of a2 qs ++ head_of p.0 a p.1) same)
+    ∙ sym (append_assoc (head_of q.0 at q.1) (heads_of a2 qs) (head_of p.0 (at + length (tails_of (q ∷ qs))) p.1))
+
+pub word-length : (n : ℕ) → length (word n) ≡ 32
+word-length n = refl
+
+pub head-length : (d : Bool) (at : ℕ) (b : List ℕ) → length (head_of d at b) ≡ headlen d b
+head-length true at b = refl
+head-length false at b = refl
+
+-- The places take the bytes that `places_of` counts.
+pub heads-length : (at : ℕ) (ps : List (Bool × List ℕ)) → length (heads_of at ps) ≡ places_of ps
+heads-length at [] = refl
+heads-length at (p ∷ ps) =
+    let rest = heads-length (at + length (tail_of p.0 p.1)) ps in
+    let one = head-length p.0 at p.1 in
+    let sizes = length-append (head_of p.0 at p.1) (heads_of (at + length (tail_of p.0 p.1)) ps) in
+    omega only (rest, one, sizes)

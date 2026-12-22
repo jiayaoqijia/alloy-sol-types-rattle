@@ -1,0 +1,710 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Writing and reading tuples of any length: a part at a time
+
+from RattleGenerated.Prelude use ThisTarget
+mod Parts ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, None, Ok, Some
+from Rattle.alloy_sol_types.specs use All, head_of, headlen, heads_of, places_of, tail_of, tails_of, tuple, word
+from Rattle.alloy_sol_types.specs.Lemmas.Tuples use head-length, heads-length, heads-snoc, places-snoc, tails-snoc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+use Rattle.alloy_sol_types.crate.needs as needs
+from RattleGenerated.Prelude use cond, ◌||◌
+from native.List use drop, get_elem?, length, length-append, length-take_of_le, take, take-append-drop, take-length
+from Rattle.alloy_sol_types.crate.proofs.Tuples use drop-front, empty-of, take-front
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, map, map-append, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+take-zero : {A : Type 0} (xs : List A) → take 0 xs ≡ []
+take-zero [] = refl
+take-zero (y ∷ ys) = refl
+
+pub tuples-put_tuple-loop-i-preserved {𝓁} : needs.tuples-put_tuple-loop-i-preserved-goal {𝓁}
+tuples-put_tuple-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let xs = known.args.parts.now in
+    let i = known.loop-i.i in
+    let x = known.element-parts.value in
+    let next : (take known.i.result xs) ≡ (take i xs) ++ [ x ] =
+      ap (λ k. take k xs) known.i.is ∙ take_next xs i known.element-parts.is in
+    let pl : places_of ((take known.i.result xs)) ≡ places_of ((take i xs)) + headlen x.0 x.1 =
+      ap places_of next ∙ places-snoc ((take i xs)) x in
+    let count : known.i.result ≤ length xs = omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value) in
+    let wide = known.wide_words.address_space in
+    elim known.if-p.branch [
+      inl way ↦
+        let h : headlen x.0 x.1 ≡ 32 = rw (way.if-p.is) refl in
+        (count, omega only (way.total-is, way.total.is, inv.1, pl, h), omega only (way.total-is, way.total.is, inv.2, known.i.is))
+    | inr way ↦
+        let h : headlen x.0 x.1 ≡ length x.1 = rw (way.if-p.is) refl in
+        let len = way.len-else-p in
+        (count, omega only (way.total-is, way.total.is, inv.1, pl, h, len.ensures.value),
+          omega only (way.total-is, way.total.is, inv.2, known.i.is, len.range, wide))
+    ]
+
+pub tuples-put_tuple-loop-j-init {𝓁} : needs.tuples-put_tuple-loop-j-init-goal {𝓁}
+tuples-put_tuple-loop-j-init known =
+    let inv = known.loop-i.invariant in
+    let xs = known.args.parts.now in
+    let all : known.loop-i.i ≡ length xs = omega only (inv.0, known.loop-i-test.is, known.len.ensures.value) in
+    let whole : take known.loop-i.i xs ≡ xs = ap (λ k. take k xs) all ∙ take-length xs in
+    ( omega
+    , inv.1 ∙ ap places_of whole
+    , omega only (inv.2, all)
+    , omega
+    , omega
+    , sym (append-nil known.args.out.old) )
+
+pub tuples-put_tuple-loop-j-preserved {𝓁} : needs.tuples-put_tuple-loop-j-preserved-goal {𝓁}
+tuples-put_tuple-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let xs = known.args.parts.now in
+    let j = known.loop-j.j in
+    let x = known.element-parts.value in
+    let T = known.loop-i.total in
+    let done = take j xs in
+    let next : take known.j.result xs ≡ done ++ [ x ] =
+      ap (λ k. take k xs) known.j.is ∙ take_next xs j known.element-parts.is in
+    let hs = heads-snoc T done x in
+    let ts = tails-snoc done x in
+    let start = known.args.out.old in
+    let count : known.j.result ≤ length xs = omega only (known.j.is, known.loop-j-test.is, known.len-2.ensures.value) in
+    let wide = known.wide_words.address_space in
+    let tl_next : length (tails_of (take known.j.result xs)) ≡ length (tails_of done) + length (tail_of x.0 x.1) =
+      ap (λ l. length (tails_of l)) next ∙ ap length ts ∙ length-append (tails_of done) (tail_of x.0 x.1) in
+    elim known.if-p-2.branch [
+      inl way ↦
+        let dt = way.if-p-2.is in
+        let head : head_of x.0 known.loop-j.at x.1 ≡ word known.loop-j.at = rw (dt) refl in
+        let tail : length (tail_of x.0 x.1) ≡ length x.1 = rw (dt) refl in
+        let at_eq : known.loop-j.at ≡ T + length (tails_of done) = inv.3 in
+        let out : known.if-p-2.out ≡ start ++ heads_of T (take known.j.result xs) =
+          way.out-is ∙ way.put_word.ensures.value ∙ ap (λ l. l ++ word known.loop-j.at) inv.5
+          ∙ append_assoc start (heads_of T done) (word known.loop-j.at)
+          ∙ ap (λ l. start ++ (heads_of T done ++ l)) (sym head ∙ ap (λ a. head_of x.0 a x.1) at_eq)
+          ∙ ap (λ l. start ++ l) (sym hs) ∙ ap (λ l. start ++ heads_of T l) (sym next) in
+        ( count, inv.1, inv.2
+        , omega only (way.at-is, way.at.is, inv.3, tl_next, tail, way.len-then-p.ensures.value)
+        , omega only (way.at-is, way.at.is, inv.4, known.j.is, way.len-then-p.range, wide)
+        , out )
+    | inr way ↦
+        let df = way.if-p-2.is in
+        let head : head_of x.0 (T + length (tails_of done)) x.1 ≡ x.1 = rw (df) refl in
+        let tail : length (tail_of x.0 x.1) ≡ 0 = rw (df) refl in
+        let out : known.if-p-2.out ≡ start ++ heads_of T (take known.j.result xs) =
+          way.out-is ∙ way.append.ensures.value ∙ ap (λ l. known.loop-j.out ++ l) way.as_slice.ensures.value
+          ∙ ap (λ l. l ++ x.1) inv.5 ∙ append_assoc start (heads_of T done) x.1
+          ∙ ap (λ l. start ++ (heads_of T done ++ l)) (sym head) ∙ ap (λ l. start ++ l) (sym hs)
+          ∙ ap (λ l. start ++ heads_of T l) (sym next) in
+        (count, inv.1, inv.2, omega only (way.at-is, inv.3, tl_next, tail), omega only (way.at-is, inv.4, known.j.is), out)
+    ]
+
+pub tuples-put_tuple-loop-k-init {𝓁} : needs.tuples-put_tuple-loop-k-init-goal {𝓁}
+tuples-put_tuple-loop-k-init known =
+    let inv = known.loop-j.invariant in
+    let xs = known.args.parts.now in
+    let all : known.loop-j.j ≡ length xs = omega only (inv.0, known.loop-j-test.is, known.len-2.ensures.value) in
+    let whole : take known.loop-j.j xs ≡ xs = ap (λ k. take k xs) all ∙ take-length xs in
+    ( omega
+    , inv.5 ∙ ap (λ l. known.args.out.old ++ heads_of known.loop-i.total l) whole
+      ∙ ap (λ t. known.args.out.old ++ heads_of t xs) inv.1
+      ∙ sym (append-nil (known.args.out.old ++ heads_of (places_of xs) xs))
+      ∙ ap (λ l. (known.args.out.old ++ heads_of (places_of xs) xs) ++ tails_of l) (sym (take-zero xs)) )
+
+pub tuples-put_tuple-loop-k-preserved {𝓁} : needs.tuples-put_tuple-loop-k-preserved-goal {𝓁}
+tuples-put_tuple-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let xs = known.args.parts.now in
+    let k = known.loop-k.k in
+    let x = known.element-parts.value in
+    let next : take known.k.result xs ≡ take k xs ++ [ x ] =
+      ap (λ n. take n xs) known.k.is ∙ take_next xs k known.element-parts.is in
+    let ts = tails-snoc (take k xs) x in
+    let B = known.args.out.old in
+    let H = heads_of (places_of xs) xs in
+    let D = tails_of (take k xs) in
+    let count : known.k.result ≤ length xs = omega only (known.k.is, known.loop-k-test.is, known.len-3.ensures.value) in
+    elim known.if-p-3.branch [
+      inl way ↦
+        let tail : tail_of x.0 x.1 ≡ x.1 = rw (way.if-p-3.is) refl in
+        let out : known.if-p-3.out ≡ B ++ H ++ tails_of (take known.k.result xs) =
+          way.out-is ∙ way.append-then-p.ensures.value ∙ ap (λ l. known.loop-k.out ++ l) way.as_slice-then-p.ensures.value
+          ∙ ap (λ l. l ++ x.1) inv.1 ∙ append_assoc (B ++ H) D x.1
+          ∙ ap (λ l. (B ++ H) ++ l) (ap (λ t. D ++ t) (sym tail) ∙ sym ts ∙ ap tails_of (sym next)) in
+        (count, out)
+    | inr way ↦
+        let tail : tail_of x.0 x.1 ≡ [] = rw (way.if-p-3.is) refl in
+        let out : known.if-p-3.out ≡ B ++ H ++ tails_of (take known.k.result xs) =
+          way.out-is ∙ inv.1
+          ∙ ap (λ l. (B ++ H) ++ l) (sym (append-nil D) ∙ ap (λ t. D ++ t) (sym tail) ∙ sym ts ∙ ap tails_of (sym next)) in
+        (count, out)
+    ]
+
+pub tuples-put_tuple-returns {𝓁} : needs.tuples-put_tuple-returns-goal {𝓁}
+tuples-put_tuple-returns known =
+    let inv = known.loop-k.invariant in
+    let xs = known.args.parts.now in
+    let all : known.loop-k.k ≡ length xs = omega only (inv.0, known.loop-k-test.is, known.len-3.ensures.value) in
+    known.end-out ∙ inv.1
+    ∙ ap (λ l. (known.args.out.old ++ heads_of (places_of xs) xs) ++ tails_of l) (ap (λ n. take n xs) all ∙ take-length xs)
+    ∙ append_assoc known.args.out.old (heads_of (places_of xs) xs) (tails_of xs)
+
+headlen-of : (d : Bool) (b : List ℕ) (s : ℕ) → (d ≡ true → s ≡ 32) → (d ≡ false → length b ≡ s) → headlen d b ≡ s
+headlen-of true b s one fixed = sym (one refl)
+headlen-of false b s one fixed = fixed refl
+
+pub tuples-impl-Parts-for-H-T-places-returns {𝓁} : needs.tuples-impl-Parts-for-H-T-places-returns-goal {𝓁}
+tuples-impl-Parts-for-H-T-places-returns generics known =
+    let hs = known.head_size-first.ensures in
+    let ts = known.places-rest.ensures in
+    record {
+      known = λ n is. elim known.match-first.branch [
+          inl w1 ↦ elim w1.match-rest.branch [
+              inl w2 ↦ elim w2.if-x-ge9223372036854775808.branch [
+                  inl w3 ↦ absurd (grind_qf only (is, w1.value-is, w2.value-is, w3.value-is))
+                | inr w3 ↦
+                    let e : n ≡ w1.in-Some.field-0 + w2.in-Some-rest.field-0 =
+                      grind_qf only (is, w1.value-is, w2.value-is, w3.value-is) in
+                    let a = (hs.known w1.in-Some.field-0 w1.in-Some.is).0 in
+                    let b = (ts.known w2.in-Some-rest.field-0 w2.in-Some-rest.is).0 in
+                    (omega only (e, a, b), omega only (e, w3.if-x-ge9223372036854775808.is))
+                ]
+            | inr w2 ↦ absurd (grind_qf only (is, w1.value-is, w2.value-is))
+            ]
+        | inr w1 ↦ absurd (grind_qf only (is, w1.value-is))
+        ];
+      large = λ is. elim known.match-first.branch [
+          inl w1 ↦ elim w1.match-rest.branch [
+              inl w2 ↦ elim w2.if-x-ge9223372036854775808.branch [
+                  inl w3 ↦
+                    let a = (hs.known w1.in-Some.field-0 w1.in-Some.is).0 in
+                    let b = (ts.known w2.in-Some-rest.field-0 w2.in-Some-rest.is).0 in
+                    omega only (a, b, w3.if-x-ge9223372036854775808.is)
+                | inr w3 ↦ absurd (grind_qf only (is, w1.value-is, w2.value-is, w3.value-is))
+                ]
+            | inr w2 ↦ let b = ts.large w2.in-None.is in omega only (b)
+            ]
+        | inr w1 ↦ let a = hs.large w1.in-None-first.is in omega only (a)
+        ];
+      fixed = λ it fits.
+        let rest = ts.fixed it.1 fits.1 in
+        let first = headlen-of generics.H-SolValue.dynamic (generics.H-SolValue.encoding it.0) generics.H-SolValue.size
+          hs.one (λ (s : generics.H-SolValue.dynamic ≡ false). hs.fixed s it.0 fits.0) in
+        omega only (first, rest);
+    }
+
+-- A tuple, cut where its places end
+tuple-split : (ps : List (Bool × List ℕ)) (rest : List ℕ) (total : ℕ) → places_of ps ≡ total
+    → (take total (tuple ps ++ rest) ≡ heads_of total ps) × (drop total (tuple ps ++ rest) ≡ tails_of ps ++ rest)
+tuple-split ps rest total pl =
+    let H = heads_of total ps in
+    let whole : tuple ps ++ rest ≡ H ++ (tails_of ps ++ rest) =
+      ap (λ a. (heads_of a ps ++ tails_of ps) ++ rest) pl ∙ append_assoc H (tails_of ps) rest in
+    let len : length H ≡ total = heads-length total ps ∙ pl in
+    ( ap (take total) whole ∙ take-front H (tails_of ps ++ rest) total len
+    , ap (drop total) whole ∙ drop-front H (tails_of ps ++ rest) total len )
+
+-- A tuple is as long as its places, at least.
+tuple-long : (ps : List (Bool × List ℕ)) (rest : List ℕ) → places_of ps ≤ length (tuple ps ++ rest)
+tuple-long ps rest =
+    let a = length-append (tuple ps) rest in
+    let b = length-append (heads_of (places_of ps) ps) (tails_of ps) in
+    let c = heads-length (places_of ps) ps in
+    omega only (a, b, c)
+
+pub tuples-read_tuple-returns-in-None-clause-missing {𝓁} : needs.tuples-read_tuple-returns-in-None-clause-missing-goal {𝓁}
+tuples-read_tuple-returns-in-None-clause-missing generics known error is other rest fits same =
+    let big = known.places.ensures.large known.in-None.is in
+    let pl = known.places.ensures.fixed other fits in
+    let long = tuple-long (generics.P-Parts.parts other) rest in
+    let n = ap length same in
+    omega only (big, pl, long, n, known.ranges.input-length, known.wide_words.address_space)
+
+pub tuples-read_tuple-returns-then-len-total-clause-missing {𝓁} :
+    needs.tuples-read_tuple-returns-then-len-total-clause-missing-goal {𝓁}
+tuples-read_tuple-returns-then-len-total-clause-missing generics known error is other rest fits same =
+    let size = (known.places.ensures.known known.in-Some.field-0 known.in-Some.is).0 in
+    let pl = known.places.ensures.fixed other fits in
+    let long = tuple-long (generics.P-Parts.parts other) rest in
+    let n = ap length same in
+    omega only (size, pl, long, n, known.len.ensures.value, known.if-len-total.is)
+
+pub tuples-read_tuple-returns-in_err-value-clause-missing {𝓁} :
+    needs.tuples-read_tuple-returns-in_err-value-clause-missing-goal {𝓁}
+tuples-read_tuple-returns-in_err-value-clause-missing generics known error is other rest fits same =
+    let total = known.in-Some.field-0 in
+    let size = (known.places.ensures.known total known.in-Some.is).0 in
+    let ps = generics.P-Parts.parts other in
+    let pl : places_of ps ≡ total = known.places.ensures.fixed other fits ∙ sym size in
+    let cut = tuple-split ps rest total pl in
+    let split = known.split_at-front.ensures in
+    let front = split.front ∙ ap (take total) same ∙ cut.0 ∙ sym (append-nil (heads_of total ps)) in
+    let back = split.rest ∙ ap (drop total) same ∙ cut.1 in
+    known.read_parts-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is other [] rest fits front back
+
+pub tuples-read_tuple-returns-clause-found {𝓁} : needs.tuples-read_tuple-returns-clause-found-goal {𝓁}
+tuples-read_tuple-returns-clause-found generics known it is =
+    let total = known.in-Some.field-0 in
+    let size = (known.places.ensures.known total known.in-Some.is).0 in
+    let split = known.split_at-front.ensures in
+    let input = known.args.input.old.now in
+    let read = known.read_parts-value.ensures in
+    let v = known.in_ok-value.field-0 in
+    let eq : v ≡ it = grind_qf only (is) in
+    let got = read.found v known.in_ok-value.is in
+    let ps = generics.P-Parts.parts v in
+    let pl : places_of ps ≡ total = known.places.ensures.fixed v got.0 ∙ sym size in
+    let flen : length (take total input) ≡ total =
+      length-take_of_le total input (omega only (known.if-len-total.is, known.len.ensures.value)) in
+    let hlen = heads-length total ps in
+    let f2 : take total input ≡ heads_of total ps ++ known.borrow-read_parts.new.now = sym split.front ∙ got.1 in
+    let lens = length-append (heads_of total ps) known.borrow-read_parts.new.now in
+    let none : known.borrow-read_parts.new.now ≡ [] =
+      empty-of known.borrow-read_parts.new.now (omega only (flen, hlen, pl, lens, ap length f2)) in
+    let whole : input ≡ tuple ps ++ known.args.input.new.now =
+      sym (take-append-drop total input)
+      ∙ ap₂ (λ a b. a ++ b) (f2 ∙ ap (λ l. heads_of total ps ++ l) none ∙ append-nil (heads_of total ps))
+          (sym split.rest ∙ got.2 ∙ ap (λ l. tails_of ps ++ l.now) (sym known.end-input))
+      ∙ sym (append_assoc (heads_of total ps) (tails_of ps) known.args.input.new.now)
+      ∙ ap (λ a. (heads_of a ps ++ tails_of ps) ++ known.args.input.new.now) (sym pl) in
+    subst (λ x. generics.P-Parts.fits x × (input ≡ tuple (generics.P-Parts.parts x) ++ known.args.input.new.now)) eq
+      (got.0, whole)
+
+pub tuples-read_tuple-returns-clause-only {𝓁} : needs.tuples-read_tuple-returns-clause-only-goal {𝓁}
+tuples-read_tuple-returns-clause-only generics known it is other rest fits same =
+    let total = known.in-Some.field-0 in
+    let size = (known.places.ensures.known total known.in-Some.is).0 in
+    let split = known.split_at-front.ensures in
+    let input = known.args.input.old.now in
+    let read = known.read_parts-value.ensures in
+    let v = known.in_ok-value.field-0 in
+    let eq : v ≡ it = grind_qf only (is) in
+    let ps = generics.P-Parts.parts other in
+    let pl : places_of ps ≡ total = known.places.ensures.fixed other fits ∙ sym size in
+    let cut = tuple-split ps rest total pl in
+    let front = split.front ∙ ap (take total) same ∙ cut.0 ∙ sym (append-nil (heads_of total ps)) in
+    let back = split.rest ∙ ap (drop total) same ∙ cut.1 in
+    let both = read.only v known.in_ok-value.is other [] rest fits front back in
+    (sym eq ∙ both.0, ap (λ l. l.now) known.end-input ∙ both.2)
+
+or-false : {a b : Bool} → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+or-false {a = true} {b = b} e = absurd (cc only (e))
+or-false {a = false} {b = true} e = absurd (cc only (e))
+or-false {a = false} {b = false} e = (refl, refl)
+
+pub tuples-impl-SolValue-for-A-B-C-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-head_size-returns generics known =
+    let g = generics in
+    let df : (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic) ≡ false =
+      sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let da : g.A-SolValue.dynamic ≡ false = grind_qf only (df) in
+    let db : g.B-SolValue.dynamic ≡ false = grind_qf only (df) in
+    let dc : g.C-SolValue.dynamic ≡ false = grind_qf only (df) in
+    let sum = g.A-SolValue.size + (g.B-SolValue.size + (g.C-SolValue.size + 0)) in
+    let sz : cond (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic) 32 sum ≡ sum = rw (df) refl in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, df));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) =
+          [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it.0), (g.B-SolValue.dynamic, g.B-SolValue.encoding it.1)
+          , (g.C-SolValue.dynamic, g.C-SolValue.encoding it.2) ] in
+        let none : tails_of L ≡ [] = rw (da, db, dc) refl in
+        let pl = ps.fixed (it.0, (it.1, (it.2, tt))) (fits.0, (fits.1, (fits.2, tt))) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-decode_body-returns {𝓁} :
+    needs.tuples-impl-SolValue-for-A-B-C-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1 × generics.C-SolValue.fits x.2)
+                × (known.args.input.old.now ≡ tuple
+                    [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x.0)
+                    , (generics.B-SolValue.dynamic, generics.B-SolValue.encoding x.1)
+                    , (generics.C-SolValue.dynamic, generics.C-SolValue.encoding x.2) ] ++ known.args.input.new.now))
+              (sym e) ((got.0.0, got.0.1.0, got.0.1.1.0), got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other.0, (other.1, (other.2, tt))) rest (fits.0, (fits.1, (fits.2, tt))) same in
+            (e ∙ ap (λ w. (w.0, w.1.0, w.1.1.0)) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦
+            read.missing way.in-Err.field-0 way.in-Err.is (other.0, (other.1, (other.2, tt))) rest (fits.0, (fits.1, (fits.2, tt)))
+              same
+        ];
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-head_size-returns generics known =
+    let g = generics in
+    let dall : (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic) ≡ false = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let o3 = or-false dall in
+    let dd : g.D-SolValue.dynamic ≡ false = o3.1 in
+    let o2 = or-false o3.0 in
+    let dc : g.C-SolValue.dynamic ≡ false = o2.1 in
+    let o1 = or-false o2.0 in
+    let db : g.B-SolValue.dynamic ≡ false = o1.1 in
+    let da : g.A-SolValue.dynamic ≡ false = o1.0 in
+    let sum = g.A-SolValue.size + (g.B-SolValue.size + (g.C-SolValue.size + (g.D-SolValue.size + 0))) in
+    let sz : cond (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic) 32 sum ≡ sum = ap (λ d. cond d 32 sum) dall in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, dall));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) = [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it.0), (g.B-SolValue.dynamic, g.B-SolValue.encoding it.1), (g.C-SolValue.dynamic, g.C-SolValue.encoding it.2), (g.D-SolValue.dynamic, g.D-SolValue.encoding it.3) ] in
+        let none : tails_of L ≡ [] = rw (da, db, dc, dd) refl in
+        let pl = ps.fixed (it.0, (it.1, (it.2, (it.3, tt)))) (fits.0, (fits.1, (fits.2, (fits.3, tt)))) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-decode_body-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1 × generics.C-SolValue.fits x.2 × generics.D-SolValue.fits x.3)
+                × (known.args.input.old.now ≡ tuple [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x.0), (generics.B-SolValue.dynamic, generics.B-SolValue.encoding x.1), (generics.C-SolValue.dynamic, generics.C-SolValue.encoding x.2), (generics.D-SolValue.dynamic, generics.D-SolValue.encoding x.3) ] ++ known.args.input.new.now))
+              (sym e) ((got.0.0, got.0.1.0, got.0.1.1.0, got.0.1.1.1.0), got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other.0, (other.1, (other.2, (other.3, tt)))) rest (fits.0, (fits.1, (fits.2, (fits.3, tt)))) same in
+            (e ∙ ap (λ w. (w.0, w.1.0, w.1.1.0, w.1.1.1.0)) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦ read.missing way.in-Err.field-0 way.in-Err.is (other.0, (other.1, (other.2, (other.3, tt)))) rest (fits.0, (fits.1, (fits.2, (fits.3, tt)))) same
+        ];
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-head_size-returns generics known =
+    let g = generics in
+    let dall : (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic) ≡ false = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let o4 = or-false dall in
+    let de : g.E-SolValue.dynamic ≡ false = o4.1 in
+    let o3 = or-false o4.0 in
+    let dd : g.D-SolValue.dynamic ≡ false = o3.1 in
+    let o2 = or-false o3.0 in
+    let dc : g.C-SolValue.dynamic ≡ false = o2.1 in
+    let o1 = or-false o2.0 in
+    let db : g.B-SolValue.dynamic ≡ false = o1.1 in
+    let da : g.A-SolValue.dynamic ≡ false = o1.0 in
+    let sum = g.A-SolValue.size + (g.B-SolValue.size + (g.C-SolValue.size + (g.D-SolValue.size + (g.E-SolValue.size + 0)))) in
+    let sz : cond (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic) 32 sum ≡ sum = ap (λ d. cond d 32 sum) dall in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, dall));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) = [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it.0), (g.B-SolValue.dynamic, g.B-SolValue.encoding it.1), (g.C-SolValue.dynamic, g.C-SolValue.encoding it.2), (g.D-SolValue.dynamic, g.D-SolValue.encoding it.3), (g.E-SolValue.dynamic, g.E-SolValue.encoding it.4) ] in
+        let none : tails_of L ≡ [] = rw (da, db, dc, dd, de) refl in
+        let pl = ps.fixed (it.0, (it.1, (it.2, (it.3, (it.4, tt))))) (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, tt))))) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-decode_body-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1 × generics.C-SolValue.fits x.2 × generics.D-SolValue.fits x.3 × generics.E-SolValue.fits x.4)
+                × (known.args.input.old.now ≡ tuple [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x.0), (generics.B-SolValue.dynamic, generics.B-SolValue.encoding x.1), (generics.C-SolValue.dynamic, generics.C-SolValue.encoding x.2), (generics.D-SolValue.dynamic, generics.D-SolValue.encoding x.3), (generics.E-SolValue.dynamic, generics.E-SolValue.encoding x.4) ] ++ known.args.input.new.now))
+              (sym e) ((got.0.0, got.0.1.0, got.0.1.1.0, got.0.1.1.1.0, got.0.1.1.1.1.0), got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other.0, (other.1, (other.2, (other.3, (other.4, tt))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, tt))))) same in
+            (e ∙ ap (λ w. (w.0, w.1.0, w.1.1.0, w.1.1.1.0, w.1.1.1.1.0)) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦ read.missing way.in-Err.field-0 way.in-Err.is (other.0, (other.1, (other.2, (other.3, (other.4, tt))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, tt))))) same
+        ];
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-F-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-F-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-F-head_size-returns generics known =
+    let g = generics in
+    let dall : (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic || g.F-SolValue.dynamic) ≡ false = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let o5 = or-false dall in
+    let df : g.F-SolValue.dynamic ≡ false = o5.1 in
+    let o4 = or-false o5.0 in
+    let de : g.E-SolValue.dynamic ≡ false = o4.1 in
+    let o3 = or-false o4.0 in
+    let dd : g.D-SolValue.dynamic ≡ false = o3.1 in
+    let o2 = or-false o3.0 in
+    let dc : g.C-SolValue.dynamic ≡ false = o2.1 in
+    let o1 = or-false o2.0 in
+    let db : g.B-SolValue.dynamic ≡ false = o1.1 in
+    let da : g.A-SolValue.dynamic ≡ false = o1.0 in
+    let sum = g.A-SolValue.size + (g.B-SolValue.size + (g.C-SolValue.size + (g.D-SolValue.size + (g.E-SolValue.size + (g.F-SolValue.size + 0))))) in
+    let sz : cond (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic || g.F-SolValue.dynamic) 32 sum ≡ sum = ap (λ d. cond d 32 sum) dall in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, dall));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) = [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it.0), (g.B-SolValue.dynamic, g.B-SolValue.encoding it.1), (g.C-SolValue.dynamic, g.C-SolValue.encoding it.2), (g.D-SolValue.dynamic, g.D-SolValue.encoding it.3), (g.E-SolValue.dynamic, g.E-SolValue.encoding it.4), (g.F-SolValue.dynamic, g.F-SolValue.encoding it.5) ] in
+        let none : tails_of L ≡ [] = rw (da, db, dc, dd, de, df) refl in
+        let pl = ps.fixed (it.0, (it.1, (it.2, (it.3, (it.4, (it.5, tt)))))) (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, tt)))))) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-F-decode_body-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-F-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-F-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0, v.1.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1 × generics.C-SolValue.fits x.2 × generics.D-SolValue.fits x.3 × generics.E-SolValue.fits x.4 × generics.F-SolValue.fits x.5)
+                × (known.args.input.old.now ≡ tuple [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x.0), (generics.B-SolValue.dynamic, generics.B-SolValue.encoding x.1), (generics.C-SolValue.dynamic, generics.C-SolValue.encoding x.2), (generics.D-SolValue.dynamic, generics.D-SolValue.encoding x.3), (generics.E-SolValue.dynamic, generics.E-SolValue.encoding x.4), (generics.F-SolValue.dynamic, generics.F-SolValue.encoding x.5) ] ++ known.args.input.new.now))
+              (sym e) ((got.0.0, got.0.1.0, got.0.1.1.0, got.0.1.1.1.0, got.0.1.1.1.1.0, got.0.1.1.1.1.1.0), got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0, v.1.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other.0, (other.1, (other.2, (other.3, (other.4, (other.5, tt)))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, tt)))))) same in
+            (e ∙ ap (λ w. (w.0, w.1.0, w.1.1.0, w.1.1.1.0, w.1.1.1.1.0, w.1.1.1.1.1.0)) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦ read.missing way.in-Err.field-0 way.in-Err.is (other.0, (other.1, (other.2, (other.3, (other.4, (other.5, tt)))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, tt)))))) same
+        ];
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-F-G-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-F-G-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-F-G-head_size-returns generics known =
+    let g = generics in
+    let dall : (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic || g.F-SolValue.dynamic || g.G-SolValue.dynamic) ≡ false = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let o6 = or-false dall in
+    let dg : g.G-SolValue.dynamic ≡ false = o6.1 in
+    let o5 = or-false o6.0 in
+    let df : g.F-SolValue.dynamic ≡ false = o5.1 in
+    let o4 = or-false o5.0 in
+    let de : g.E-SolValue.dynamic ≡ false = o4.1 in
+    let o3 = or-false o4.0 in
+    let dd : g.D-SolValue.dynamic ≡ false = o3.1 in
+    let o2 = or-false o3.0 in
+    let dc : g.C-SolValue.dynamic ≡ false = o2.1 in
+    let o1 = or-false o2.0 in
+    let db : g.B-SolValue.dynamic ≡ false = o1.1 in
+    let da : g.A-SolValue.dynamic ≡ false = o1.0 in
+    let sum = g.A-SolValue.size + (g.B-SolValue.size + (g.C-SolValue.size + (g.D-SolValue.size + (g.E-SolValue.size + (g.F-SolValue.size + (g.G-SolValue.size + 0)))))) in
+    let sz : cond (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic || g.F-SolValue.dynamic || g.G-SolValue.dynamic) 32 sum ≡ sum = ap (λ d. cond d 32 sum) dall in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, dall));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) = [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it.0), (g.B-SolValue.dynamic, g.B-SolValue.encoding it.1), (g.C-SolValue.dynamic, g.C-SolValue.encoding it.2), (g.D-SolValue.dynamic, g.D-SolValue.encoding it.3), (g.E-SolValue.dynamic, g.E-SolValue.encoding it.4), (g.F-SolValue.dynamic, g.F-SolValue.encoding it.5), (g.G-SolValue.dynamic, g.G-SolValue.encoding it.6) ] in
+        let none : tails_of L ≡ [] = rw (da, db, dc, dd, de, df, dg) refl in
+        let pl = ps.fixed (it.0, (it.1, (it.2, (it.3, (it.4, (it.5, (it.6, tt))))))) (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, (fits.6, tt))))))) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-F-G-decode_body-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-F-G-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-F-G-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0, v.1.1.1.1.1.0, v.1.1.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1 × generics.C-SolValue.fits x.2 × generics.D-SolValue.fits x.3 × generics.E-SolValue.fits x.4 × generics.F-SolValue.fits x.5 × generics.G-SolValue.fits x.6)
+                × (known.args.input.old.now ≡ tuple [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x.0), (generics.B-SolValue.dynamic, generics.B-SolValue.encoding x.1), (generics.C-SolValue.dynamic, generics.C-SolValue.encoding x.2), (generics.D-SolValue.dynamic, generics.D-SolValue.encoding x.3), (generics.E-SolValue.dynamic, generics.E-SolValue.encoding x.4), (generics.F-SolValue.dynamic, generics.F-SolValue.encoding x.5), (generics.G-SolValue.dynamic, generics.G-SolValue.encoding x.6) ] ++ known.args.input.new.now))
+              (sym e) ((got.0.0, got.0.1.0, got.0.1.1.0, got.0.1.1.1.0, got.0.1.1.1.1.0, got.0.1.1.1.1.1.0, got.0.1.1.1.1.1.1.0), got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0, v.1.1.1.1.1.0, v.1.1.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other.0, (other.1, (other.2, (other.3, (other.4, (other.5, (other.6, tt))))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, (fits.6, tt))))))) same in
+            (e ∙ ap (λ w. (w.0, w.1.0, w.1.1.0, w.1.1.1.0, w.1.1.1.1.0, w.1.1.1.1.1.0, w.1.1.1.1.1.1.0)) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦ read.missing way.in-Err.field-0 way.in-Err.is (other.0, (other.1, (other.2, (other.3, (other.4, (other.5, (other.6, tt))))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, (fits.6, tt))))))) same
+        ];
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-F-G-H-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-F-G-H-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-F-G-H-head_size-returns generics known =
+    let g = generics in
+    let dall : (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic || g.F-SolValue.dynamic || g.G-SolValue.dynamic || g.H-SolValue.dynamic) ≡ false = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let o7 = or-false dall in
+    let dh : g.H-SolValue.dynamic ≡ false = o7.1 in
+    let o6 = or-false o7.0 in
+    let dg : g.G-SolValue.dynamic ≡ false = o6.1 in
+    let o5 = or-false o6.0 in
+    let df : g.F-SolValue.dynamic ≡ false = o5.1 in
+    let o4 = or-false o5.0 in
+    let de : g.E-SolValue.dynamic ≡ false = o4.1 in
+    let o3 = or-false o4.0 in
+    let dd : g.D-SolValue.dynamic ≡ false = o3.1 in
+    let o2 = or-false o3.0 in
+    let dc : g.C-SolValue.dynamic ≡ false = o2.1 in
+    let o1 = or-false o2.0 in
+    let db : g.B-SolValue.dynamic ≡ false = o1.1 in
+    let da : g.A-SolValue.dynamic ≡ false = o1.0 in
+    let sum = g.A-SolValue.size + (g.B-SolValue.size + (g.C-SolValue.size + (g.D-SolValue.size + (g.E-SolValue.size + (g.F-SolValue.size + (g.G-SolValue.size + (g.H-SolValue.size + 0))))))) in
+    let sz : cond (g.A-SolValue.dynamic || g.B-SolValue.dynamic || g.C-SolValue.dynamic || g.D-SolValue.dynamic || g.E-SolValue.dynamic || g.F-SolValue.dynamic || g.G-SolValue.dynamic || g.H-SolValue.dynamic) 32 sum ≡ sum = ap (λ d. cond d 32 sum) dall in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, dall));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) = [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it.0), (g.B-SolValue.dynamic, g.B-SolValue.encoding it.1), (g.C-SolValue.dynamic, g.C-SolValue.encoding it.2), (g.D-SolValue.dynamic, g.D-SolValue.encoding it.3), (g.E-SolValue.dynamic, g.E-SolValue.encoding it.4), (g.F-SolValue.dynamic, g.F-SolValue.encoding it.5), (g.G-SolValue.dynamic, g.G-SolValue.encoding it.6), (g.H-SolValue.dynamic, g.H-SolValue.encoding it.7) ] in
+        let none : tails_of L ≡ [] = rw (da, db, dc, dd, de, df, dg, dh) refl in
+        let pl = ps.fixed (it.0, (it.1, (it.2, (it.3, (it.4, (it.5, (it.6, (it.7, tt)))))))) (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, (fits.6, (fits.7, tt)))))))) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-B-C-D-E-F-G-H-decode_body-returns {𝓁} : needs.tuples-impl-SolValue-for-A-B-C-D-E-F-G-H-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-B-C-D-E-F-G-H-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0, v.1.1.1.1.1.0, v.1.1.1.1.1.1.0, v.1.1.1.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1 × generics.C-SolValue.fits x.2 × generics.D-SolValue.fits x.3 × generics.E-SolValue.fits x.4 × generics.F-SolValue.fits x.5 × generics.G-SolValue.fits x.6 × generics.H-SolValue.fits x.7)
+                × (known.args.input.old.now ≡ tuple [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x.0), (generics.B-SolValue.dynamic, generics.B-SolValue.encoding x.1), (generics.C-SolValue.dynamic, generics.C-SolValue.encoding x.2), (generics.D-SolValue.dynamic, generics.D-SolValue.encoding x.3), (generics.E-SolValue.dynamic, generics.E-SolValue.encoding x.4), (generics.F-SolValue.dynamic, generics.F-SolValue.encoding x.5), (generics.G-SolValue.dynamic, generics.G-SolValue.encoding x.6), (generics.H-SolValue.dynamic, generics.H-SolValue.encoding x.7) ] ++ known.args.input.new.now))
+              (sym e) ((got.0.0, got.0.1.0, got.0.1.1.0, got.0.1.1.1.0, got.0.1.1.1.1.0, got.0.1.1.1.1.1.0, got.0.1.1.1.1.1.1.0, got.0.1.1.1.1.1.1.1.0), got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ (v.0, v.1.0, v.1.1.0, v.1.1.1.0, v.1.1.1.1.0, v.1.1.1.1.1.0, v.1.1.1.1.1.1.0, v.1.1.1.1.1.1.1.0) = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other.0, (other.1, (other.2, (other.3, (other.4, (other.5, (other.6, (other.7, tt)))))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, (fits.6, (fits.7, tt)))))))) same in
+            (e ∙ ap (λ w. (w.0, w.1.0, w.1.1.0, w.1.1.1.0, w.1.1.1.1.0, w.1.1.1.1.1.0, w.1.1.1.1.1.1.0, w.1.1.1.1.1.1.1.0)) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦ read.missing way.in-Err.field-0 way.in-Err.is (other.0, (other.1, (other.2, (other.3, (other.4, (other.5, (other.6, (other.7, tt)))))))) rest (fits.0, (fits.1, (fits.2, (fits.3, (fits.4, (fits.5, (fits.6, (fits.7, tt)))))))) same
+        ];
+    }
+
+pub tuples-impl-SolValue-for-A-head_size-returns {𝓁} : needs.tuples-impl-SolValue-for-A-head_size-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-head_size-returns generics known =
+    let g = generics in
+    let dall : (g.A-SolValue.dynamic) ≡ false = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let da : g.A-SolValue.dynamic ≡ false = dall in
+    let sum = g.A-SolValue.size + 0 in
+    let sz : cond (g.A-SolValue.dynamic) 32 sum ≡ sum = ap (λ d. cond d 32 sum) dall in
+    let ps = known.parts_size-all.ensures in
+    record {
+      known = λ n is. let k = ps.known n is in (k.0 ∙ sym sz, k.1);
+      large = λ is. let l = ps.large is in omega only (l, sz);
+      wide = let w = known.head_size-first.ensures.wide in omega only (w, sz);
+      one = λ dt. absurd (grind_qf only (dt, dall));
+      fixed = λ _ it fits.
+        let L : List (Bool × List ℕ) = [ (g.A-SolValue.dynamic, g.A-SolValue.encoding it) ] in
+        let none : tails_of L ≡ [] = rw (da) refl in
+        let pl = ps.fixed (it, tt) (fits, tt) in
+        let len = length-append (heads_of (places_of L) L) (tails_of L) in
+        let hl = heads-length (places_of L) L in
+        omega only (len, hl, ap length none, pl, sz);
+    }
+
+pub tuples-impl-SolValue-for-A-decode_body-returns {𝓁} : needs.tuples-impl-SolValue-for-A-decode_body-returns-goal {𝓁}
+tuples-impl-SolValue-for-A-decode_body-returns generics known =
+    let read = known.read_tuple.ensures in
+    record {
+      found = λ it is. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ v.0 = grind_qf only (is, way.value-2-is) in
+            let got = read.found v way.in-Ok.is in
+            subst (λ x. (generics.A-SolValue.fits x)
+                × (known.args.input.old.now ≡ tuple [ (generics.A-SolValue.dynamic, generics.A-SolValue.encoding x) ] ++ known.args.input.new.now))
+              (sym e) (got.0.0, got.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      only = λ it is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦
+            let v = way.in-Ok.field-0 in
+            let e : it ≡ v.0 = grind_qf only (is, way.value-2-is) in
+            let both = read.only v way.in-Ok.is (other, tt) rest (fits, tt) same in
+            (e ∙ ap (λ w. w.0) both.0, both.1)
+        | inr way ↦ absurd (grind_qf only (is, way.value-2-is))
+        ];
+      missing = λ error is other rest fits same. elim known.match-read_tuple.branch [
+          inl way ↦ absurd (grind_qf only (is, way.value-2-is))
+        | inr way ↦ read.missing way.in-Err.field-0 way.in-Err.is (other, tt) rest (fits, tt) same
+        ];
+    }

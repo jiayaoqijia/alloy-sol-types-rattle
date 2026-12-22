@@ -1,0 +1,53 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What it means to write a value, and to read one from the front of some bytes. `encoding` gives the bytes of a value,
+-- and `fits` says which values the type has. Clauses see a `u8` as a number, so there it is `n < 256`.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
+from native.List use get_elem?, length
+from std.Option use some
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- Each item has the property.
+abbrev pub All : {A : Type 0} (holds : A → Type 0) → List A → Type 0
+All holds [] = ⊤
+All holds (item ∷ items) = holds item × All holds items
+
+-- Each is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes bytes = (index byte : ℕ) → get_elem? bytes index ≡ some byte → byte < 2 ^ 8
+
+-- A collection has fewer than 2^64 items.
+abbrev pub Countable : {A : Type 0} → List A → Type 0
+Countable items = length items < 2 ^ 64
+
+-- An `Option` has the property if its value has it.
+abbrev pub Maybe : {A : Type 0} (holds : A → Type 0) → Option A → Type 0
+Maybe holds None = ⊤
+Maybe holds (Some it) = holds it
+
+-- A `Result` has the property if its value or its error has it.
+abbrev pub Either : {A B : Type 0} (ok : A → Type 0) (err : B → Type 0) → Result A B → Type 0
+Either ok err (Ok it) = ok it
+Either ok err (Err it) = err it
+
+-- ---- Reading `it` from the front of `before`, which leaves `after`
+
+-- An accepted input begins with the encoding of the result.
+abbrev pub Reads : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) (it : A) (after : List ℕ)
+    → Type 0
+Reads encoding fits before it after = fits it × (before ≡ encoding it ++ after)
+
+-- No other value has an encoding with which it begins.
+abbrev pub Only : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) (it : A) (after : List ℕ)
+    → Type 0
+Only encoding fits before it after =
+    (other : _) (rest : List ℕ) → fits other → before ≡ encoding other ++ rest → (it ≡ other) × (after ≡ rest)
+
+-- It doesn't begin with the encoding of any value.
+abbrev pub None_fits : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) → Type 0
+None_fits encoding fits before = (it : _) (rest : List ℕ) → fits it → before ≢ encoding it ++ rest

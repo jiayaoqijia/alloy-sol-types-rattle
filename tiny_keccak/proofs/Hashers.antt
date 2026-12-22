@@ -1,0 +1,46 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Each constructor names its bits after the message and its first byte of padding, which `Domain` pairs.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Hashers ⦃this_target : ThisTarget⦄ where
+
+from Rattle.tiny_keccak.crate.needs use
+    keccak-impl-Keccak-v224-returns-goal, keccak-impl-Keccak-v256-returns-goal,
+    keccak-impl-Keccak-v384-returns-goal, keccak-impl-Keccak-v512-returns-goal, sha3-impl-Sha3-v224-returns-goal,
+    sha3-impl-Sha3-v256-returns-goal, sha3-impl-Sha3-v384-returns-goal, sha3-impl-Sha3-v512-returns-goal,
+    shake-impl-Shake-v128-returns-goal, shake-impl-Shake-v256-returns-goal
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl
+
+pub keccak-impl-Keccak-v224-returns {𝓁} : keccak-impl-Keccak-v224-returns-goal {𝓁}
+keccak-impl-Keccak-v224-returns known = known.new.ensures.value [] (inr (inr (inl (refl, refl))))
+
+pub keccak-impl-Keccak-v256-returns {𝓁} : keccak-impl-Keccak-v256-returns-goal {𝓁}
+keccak-impl-Keccak-v256-returns known = known.new.ensures.value [] (inr (inr (inl (refl, refl))))
+
+pub keccak-impl-Keccak-v384-returns {𝓁} : keccak-impl-Keccak-v384-returns-goal {𝓁}
+keccak-impl-Keccak-v384-returns known = known.new.ensures.value [] (inr (inr (inl (refl, refl))))
+
+pub keccak-impl-Keccak-v512-returns {𝓁} : keccak-impl-Keccak-v512-returns-goal {𝓁}
+keccak-impl-Keccak-v512-returns known = known.new.ensures.value [] (inr (inr (inl (refl, refl))))
+
+pub sha3-impl-Sha3-v224-returns {𝓁} : sha3-impl-Sha3-v224-returns-goal {𝓁}
+sha3-impl-Sha3-v224-returns known = known.new.ensures.value [ 0, 1 ] (inl (refl, refl))
+
+pub sha3-impl-Sha3-v256-returns {𝓁} : sha3-impl-Sha3-v256-returns-goal {𝓁}
+sha3-impl-Sha3-v256-returns known = known.new.ensures.value [ 0, 1 ] (inl (refl, refl))
+
+pub sha3-impl-Sha3-v384-returns {𝓁} : sha3-impl-Sha3-v384-returns-goal {𝓁}
+sha3-impl-Sha3-v384-returns known = known.new.ensures.value [ 0, 1 ] (inl (refl, refl))
+
+pub sha3-impl-Sha3-v512-returns {𝓁} : sha3-impl-Sha3-v512-returns-goal {𝓁}
+sha3-impl-Sha3-v512-returns known = known.new.ensures.value [ 0, 1 ] (inl (refl, refl))
+
+pub shake-impl-Shake-v128-returns {𝓁} : shake-impl-Shake-v128-returns-goal {𝓁}
+shake-impl-Shake-v128-returns known = known.new.ensures.value [ 1, 1, 1, 1 ] (inr (inl (refl, refl)))
+
+pub shake-impl-Shake-v256-returns {𝓁} : shake-impl-Shake-v256-returns-goal {𝓁}
+shake-impl-Shake-v256-returns known = known.new.ensures.value [ 1, 1, 1, 1 ] (inr (inl (refl, refl)))

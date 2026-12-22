@@ -1,0 +1,26 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How many bits a number has, from its highest digit
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use log2_self-le, lt-log2_self, two-pow-le-two-pow, two-pow-pos
+from native.Nat use mul-le-mul_left, mul-suc, pow-add, pow-suc
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub log2_is : (n k : ℕ) → 2 ^ k ≤ n → n < 2 ^ suc k → log2 n ≡ k
+log2_is n k low high =
+    let least : 2 ^ log2 n ≤ n = log2_self-le n (omega only (low, two-pow-pos k)) in
+    let not_below : k ≤ log2 n =
+      grind only (low, lt-log2_self n, two-pow-le-two-pow (suc (log2 n)) k) in
+    let not_above : log2 n ≤ k = grind only (high, least, two-pow-le-two-pow (suc k) (log2 n)) in
+    omega only (not_below, not_above)
+
+pub log2_above : (k l h : ℕ) → l < 2 ^ k → 0 < h → log2 (l + 2 ^ k * h) ≡ k + log2 h
+log2_above k l h small some =
+    let low : 2 ^ (k + log2 h) ≤ l + 2 ^ k * h =
+      omega only (pow-add 2 k (log2 h), mul-le-mul_left (2 ^ k) (log2_self-le h some)) in
+    let high : l + 2 ^ k * h < 2 ^ suc (k + log2 h) =
+      omega only (small, pow-add 2 k (log2 h), pow-suc 2 (k + log2 h), pow-suc 2 (log2 h),
+        mul-suc (2 ^ k) h, mul-le-mul_left (2 ^ k) (lt-log2_self h)) in
+    log2_is (l + 2 ^ k * h) (k + log2 h) low high

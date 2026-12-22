@@ -1,0 +1,140 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the functions for a message or an output in pieces say. The functions for a whole
+-- message don't mention it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌
+from Rattle.tiny_keccak.specs.Fips use absorb, absorbed, keccak, keccak_f, rate, to_bytes
+from Rattle.tiny_keccak.specs.Sp800_185 use
+    block_count, block_hashes, both_empty, bytepad, cshake, encode_string, encode_tuple, kmac_name, left_encode,
+    parallel_name, right_encode, tuple_name
+from Rattle.tiny_keccak.types use KECCAK1600_CTX, KECCAK1600_XOF, parallel_hash-ParallelHash, state-KeccakState
+from std.Bool use cond, false, true
+from native.List use drop, length, replicate, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- `old` with `new` written over it from `at` on.
+abbrev pub paste : ℕ → List ℕ → List ℕ → List ℕ
+paste at old new = take at old ++ (new ++ drop (at + length new) old)
+
+-- The state after `count` more permutations
+abbrev pub turns : ℕ → List ℕ → List ℕ
+turns zero s = s
+turns (suc count) s = keccak_f (turns count s)
+
+-- The bits after the message, and the byte that they and the first bit of the padding make. Table 6 of
+-- appendix B.2 of FIPS 202 has the first two. Keccak as it was submitted has no bits after the message, so
+-- that its byte is the first bit of the padding alone. The last one is cSHAKE's.
+abbrev pub Domain : List ℕ → ℕ → Type 0
+Domain suffix pad =
+  ((suffix ≡ [ 0, 1 ]) × (pad ≡ 0x06))
+  ⊎ (((suffix ≡ [ 1, 1, 1, 1 ]) × (pad ≡ 0x1f))
+    ⊎ (((suffix ≡ []) × (pad ≡ 0x01)) ⊎ ((suffix ≡ [ 0, 0 ]) × (pad ≡ 0x04))))
+
+-- `c` has taken `message`: whole blocks of it are in the state, and the buffer has the rest. The function
+-- is KECCAK[capacity], with the bits `suffix` after the message.
+pub record Absorbs (capacity : ℕ) (suffix message : List ℕ) (c : KECCAK1600_CTX) : Type 0 where
+  pub blocks : ℕ
+  pub state : c.A ≡ absorb c.block_size (replicate 25 0) message blocks
+  pub size : length message ≡ c.block_size * blocks + c.bufsz
+  pub rest : take c.bufsz c.buf ≡ drop (c.block_size * blocks) message
+  pub is_rate : c.block_size ≡ rate capacity
+  pub is_pad : Domain suffix c.pad
+
+-- `c` has given the bytes `given`, which are the start of the output for `message`. The state is that after
+-- `turned` permutations, the buffer has its block, and `num` bytes of that are given.
+pub record Squeezes (capacity : ℕ) (suffix message given : List ℕ) (c : KECCAK1600_XOF) : Type 0 where
+  pub output : given ≡ keccak capacity message suffix (length given)
+  pub turned : ℕ
+  pub state : c.A ≡ turns turned (absorbed c.block_size suffix message)
+  pub size : length given ≡ c.block_size * turned + c.num
+  pub kept : take c.block_size c.buf ≡ take c.block_size (to_bytes c.A)
+  pub is_rate : c.block_size ≡ rate capacity
+
+-- ---- The crate's hashers
+
+-- `s` has taken `message`, and given nothing yet.
+abbrev pub Absorbing : ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+Absorbing capacity suffix message s = (s.squeezing ≡ false) × Absorbs capacity suffix message s.taking
+
+-- `s` has taken `message`, and then given the bytes `given`.
+abbrev pub Squeezing : ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+Squeezing capacity suffix message given s = (s.squeezing ≡ true) × Squeezes capacity suffix message given s.giving
+
+-- What cSHAKE puts before the message, and the bits after it
+abbrev pub cshake_prefix : ℕ → List ℕ → List ℕ → List ℕ
+cshake_prefix c name custom =
+  cond (both_empty name custom) [] (bytepad (encode_string name ++ encode_string custom) (rate c))
+
+abbrev pub cshake_suffix : List ℕ → List ℕ → List ℕ
+cshake_suffix name custom = cond (both_empty name custom) [ 1, 1, 1, 1 ] [ 0, 0 ]
+
+-- The same as `Absorbing` and `Squeezing`, for cSHAKE
+abbrev pub CAbsorbing : ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+CAbsorbing c name custom message s =
+  Absorbing c (cshake_suffix name custom) (cshake_prefix c name custom ++ message) s
+
+abbrev pub CSqueezing : ℕ → List ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+CSqueezing c name custom message given s =
+  Squeezing c (cshake_suffix name custom) (cshake_prefix c name custom ++ message) given s
+
+-- KMAC, which puts the key before the message
+abbrev pub KAbsorbing : ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+KAbsorbing c key custom message s =
+  CAbsorbing c kmac_name custom (bytepad (encode_string key) (rate c) ++ message) s
+
+-- What KMAC takes for an output of any length: the message has ended.
+abbrev pub kmac_whole : ℕ → List ℕ → List ℕ → List ℕ
+kmac_whole c key message = bytepad (encode_string key) (rate c) ++ message ++ right_encode 0
+
+abbrev pub KEnding : ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+KEnding c key custom message s = CAbsorbing c kmac_name custom (kmac_whole c key message) s
+
+abbrev pub KGiving : ℕ → List ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+KGiving c key custom message given s = CSqueezing c kmac_name custom (kmac_whole c key message) given s
+
+-- TupleHash, whose message is a list of strings
+abbrev pub TAbsorbing : ℕ → List ℕ → List (List ℕ) → state-KeccakState → Type 0
+TAbsorbing c custom tuple s = CAbsorbing c tuple_name custom (encode_tuple tuple) s
+
+abbrev pub TEnding : ℕ → List ℕ → List (List ℕ) → state-KeccakState → Type 0
+TEnding c custom tuple s = CAbsorbing c tuple_name custom (encode_tuple tuple ++ right_encode 0) s
+
+abbrev pub TGiving : ℕ → List ℕ → List (List ℕ) → List ℕ → state-KeccakState → Type 0
+TGiving c custom tuple given s = CSqueezing c tuple_name custom (encode_tuple tuple ++ right_encode 0) given s
+
+-- ParallelHash as the code computes it. It counts the blocks modulo 2^128, and the standard doesn't.
+-- `counted-is` in `Lemmas.antt` proves that both are the same for a message of less than 2^128 bytes.
+abbrev pub parallel_whole : ℕ → ℕ → List ℕ → List ℕ
+parallel_whole c b message =
+  let count = block_count b message in
+  left_encode b ++ block_hashes c b message count ++ right_encode (count % 2 ^ 128)
+
+abbrev pub parallel_hash_counted : ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+parallel_hash_counted c message b n custom =
+  cshake c (parallel_whole c b message ++ right_encode (8 * n)) n parallel_name custom
+
+abbrev pub parallel_hash_xof_counted : ℕ → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+parallel_hash_xof_counted c message b n custom =
+  cshake c (parallel_whole c b message ++ right_encode 0) n parallel_name custom
+
+-- `h` has taken `message`: the hashes of its first blocks are in `state`, and `inner` has the rest.
+pub record PAbsorbs (c b : ℕ) (custom message : List ℕ) (h : parallel_hash-ParallelHash) : Type 0 where
+  pub full : ℕ
+  pub is_c : 2 * h.bits ≡ c
+  pub is_b : h.block_size ≡ b
+  pub size : length message ≡ b * full + h.used
+  pub count : h.blocks ≡ full % 2 ^ 128
+  pub rest : Absorbing c [ 1, 1, 1, 1 ] (drop (b * full) message) h.inner
+  pub hashes : CAbsorbing c parallel_name custom (left_encode b ++ block_hashes c b message full) h.state
+
+abbrev pub PEnding : ℕ → ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+PEnding c b custom message s =
+  CAbsorbing c parallel_name custom (parallel_whole c b message ++ right_encode 0) s
+
+abbrev pub PGiving : ℕ → ℕ → List ℕ → List ℕ → List ℕ → state-KeccakState → Type 0
+PGiving c b custom message given s =
+  CSqueezing c parallel_name custom (parallel_whole c b message ++ right_encode 0) given s

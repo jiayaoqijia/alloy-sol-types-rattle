@@ -1,0 +1,39 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use Err, Ok, ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.alloy_sol_types.specs use All
+from Rattle.alloy_sol_types.specs.Lemmas.Items use all-at
+from Rattle.example.crate.needs use there_and_back-returns-goal, transfer_back-returns-goal
+from native.List use elements, length, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ◌<◌, ◌^◌
+
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)
+
+pub there_and_back-returns {𝓁} : there_and_back-returns-goal {𝓁}
+there_and_back-returns known =
+    let f = known.ranges.numbers-facts in
+    let numbers = known.args.numbers.now in
+    let fits : All (λ it. it < 2 ^ 64) numbers × (length numbers < 2 ^ 64) =
+      (all-at (λ it. it < 2 ^ 64) numbers (λ index it found. omega (f.1 index it found)), omega (f.0, known.wide_words)) in
+    let same = known.deref.ensures.value ∙ known.abi_encode-bytes.ensures.value in
+    let result = known.abi_decode_strict.result in
+    elim result as (λ r. result ≡ r → result ≡ Ok numbers) [
+        Ok it ↦ λ e. e ∙ ap Ok (known.abi_decode_strict.ensures.only it e numbers fits same)
+      | Err error ↦ λ e. absurd (known.abi_decode_strict.ensures.missing error e numbers fits same)
+    ] refl
+
+pub transfer_back-returns {𝓁} : transfer_back-returns-goal {𝓁}
+transfer_back-returns known =
+    let same = known.deref.ensures.value ∙ known.abi_encode_call-data.ensures.value in
+    let result = known.abi_decode_call_strict.result in
+    elim result as (λ r. result ≡ r → result ≡ Ok (known.args.to, known.args.amount)) [
+        Ok got ↦ λ e. e ∙ ap Ok (known.abi_decode_call_strict.ensures.only got e (known.args.to, known.args.amount) ((known.ranges.to-field-0-items, known.ranges.to-field-0-length), known.bounded.ensures.value) same)
+      | Err error ↦ λ e. absurd (known.abi_decode_call_strict.ensures.missing error e (known.args.to, known.args.amount) ((known.ranges.to-field-0-items, known.ranges.to-field-0-length), known.bounded.ensures.value)
+            same)
+    ] refl

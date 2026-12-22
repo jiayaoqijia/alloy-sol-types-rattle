@@ -1,0 +1,8 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws for callers, and the steps of the proofs, proved from the definitions.
+
+pub mod Numbers
+pub mod Items
+pub mod Tuples

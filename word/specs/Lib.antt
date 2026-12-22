@@ -1,0 +1,22 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Numbers of 256 bits: how they are stored, and how long they are. A number of this type is one below 2 ^ 256.
+
+-- A reviewer can skip `Lemmas`.
+pub mod Lemmas
+
+from Prim.Native.Nat use log2, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use cond
+
+-- Four digits of 64 bits, the lowest first.
+abbrev pub number : ℕ → ℕ → ℕ → ℕ → ℕ
+number w0 w1 w2 w3 = w0 + 2 ^ 64 * w1 + 2 ^ 128 * w2 + 2 ^ 192 * w3
+
+-- How many bits it takes to write a number, and how many bytes.
+abbrev pub bit_length : ℕ → ℕ
+bit_length x = cond (eqb x 0) 0 (log2 x + 1)
+
+abbrev pub byte_length : ℕ → ℕ
+byte_length x = (bit_length x + 7) / 8

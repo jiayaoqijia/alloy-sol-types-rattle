@@ -1,0 +1,97 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The message authentication code `KMAC` of NIST SP 800-185.
+
+use crate::cshake::CShake;
+use crate::state::KeccakState;
+use crate::traits::{Hasher, IntoXof, Xof};
+
+/// A message that KMAC is taking.
+#[derive(Clone, Copy)]
+pub struct Kmac {
+    pub(crate) state: KeccakState,
+}
+
+impl Kmac {
+    /// KMAC128 with a key and a customization string
+    pub fn v128(key: &[u8], custom_string: &[u8]) -> Kmac
+        ensures { specs.KAbsorbing 256 key.now custom_string.now [] result.state }
+    {
+        Kmac::new(key, custom_string, 128)
+    }
+
+    /// KMAC256
+    pub fn v256(key: &[u8], custom_string: &[u8]) -> Kmac
+        ensures { specs.KAbsorbing 512 key.now custom_string.now [] result.state }
+    {
+        Kmac::new(key, custom_string, 256)
+    }
+
+    fn new(key: &[u8], custom_string: &[u8], bits: usize) -> Kmac
+        requires { (128 ≤ bits) × (bits ≤ 512) × (bits % 32 ≡ 0) }
+        ensures { specs.KAbsorbing (2 * bits) key.now custom_string.now [] result.state }
+    {
+        let mut state = CShake::new(b"KMAC", custom_string, bits).state;
+        state.left_encode((200 - bits / 4) as u128);
+        state.encode_string(key);
+        state.fill_block();
+        Kmac { state }
+    }
+}
+
+impl Hasher for Kmac {
+    /// The capacity in bits, the key, and the customization string
+    ghost Variant = { ℕ × List ℕ × List ℕ };
+    ghost Message = { List ℕ };
+    ghost append = { λ message input. message ++ input };
+    ghost Absorbing = { λ v message hasher. specs.KAbsorbing v.0 v.1 v.2 message hasher.state };
+    /// Never: only `KmacXof` has a `squeeze`.
+    ghost Squeezing = { λ v message given hasher. ⊥ };
+    ghost output_of = { λ v message n. specs.kmac v.0 v.1 message n v.2 };
+
+    fn update(&mut self, input: &[u8]) {
+        self.state.update(input);
+    }
+
+    fn finalize(self, output: &mut [u8]) {
+        let mut state = self.state;
+        state.right_encode(8 * output.len() as u128);
+        state.finalize(output);
+    }
+}
+
+/// The output of [`Kmac`] without a length, in pieces.
+#[derive(Clone, Copy)]
+pub struct KmacXof {
+    pub(crate) state: KeccakState,
+}
+
+impl IntoXof for Kmac {
+    type Xof = KmacXof;
+
+    ghost Becomes = {
+        λ hasher xof.
+          (c : ℕ) (key custom : List ℕ) (message : List ℕ) →
+            specs.KAbsorbing c key custom message hasher.state → specs.KEnding c key custom message xof.state
+    };
+
+    fn into_xof(self) -> KmacXof {
+        let mut state = self.state;
+        state.right_encode(0);
+        KmacXof { state }
+    }
+}
+
+impl Xof for KmacXof {
+    /// The capacity in bits, the key, and the customization string
+    ghost Variant = { ℕ × List ℕ × List ℕ };
+    ghost Message = { List ℕ };
+    ghost Ready = { λ v message xof. specs.KEnding v.0 v.1 v.2 message xof.state };
+    ghost Gave = { λ v message given xof. specs.KGiving v.0 v.1 v.2 message given xof.state };
+    ghost stream_of = { λ v message n. specs.kmac_xof v.0 v.1 message n v.2 };
+
+    fn squeeze(&mut self, output: &mut [u8]) {
+        self.state.squeeze(output);
+    }
+}

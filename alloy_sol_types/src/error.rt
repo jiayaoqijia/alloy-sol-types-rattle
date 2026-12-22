@@ -1,0 +1,31 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Why an input isn't the strict encoding of a value. That it is refused is proved. Which error it gets is only
+//! tested, and differs at times from the crate.
+
+use std::fmt;
+
+/// Why decoding failed, with some of the crate's kinds of error
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum Error {
+    /// The input ends before the value does.
+    Overrun,
+    /// Bytes follow the value.
+    BufferNotEmpty,
+    /// A word isn't one of the type, such as a `bool` of 2.
+    TypeCheckFail,
+    /// An offset, a length or the padding isn't the one that the strict encoding has.
+    ReserMismatch,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Overrun => f.write_str("buffer overrun while deserializing"),
+            Error::BufferNotEmpty => f.write_str("buffer not empty after deserialization"),
+            Error::TypeCheckFail => f.write_str("type check failed"),
+            Error::ReserMismatch => f.write_str("reserialization did not match original"),
+        }
+    }
+}

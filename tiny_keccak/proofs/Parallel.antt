@@ -1,0 +1,237 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for ParallelHash
+
+from RattleGenerated.Prelude use ThisTarget
+mod Parallel ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tiny_keccak.crate.needs use
+    parallel_hash-impl-Hasher-for-ParallelHash-finalize-returns-goal,
+    parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-init-goal,
+    parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-preserved-goal,
+    parallel_hash-impl-Hasher-for-ParallelHash-update-returns-goal,
+    parallel_hash-impl-IntoXof-for-ParallelHash-into_xof-returns-goal,
+    parallel_hash-impl-ParallelHash-end-returns-goal, parallel_hash-impl-ParallelHash-new-returns-goal,
+    parallel_hash-impl-Xof-for-ParallelHashXof-squeeze-returns-goal, parallel_hash-put_hash-returns-goal
+from Rattle.tiny_keccak.crate.proofs.Blocks use
+    appended, block-taken, counted, counted-whole, hash-next, rest-taken
+from Rattle.tiny_keccak.crate.proofs.Encoding use cshake-is
+from Rattle.tiny_keccak.specs.Fips use keccak
+from Rattle.tiny_keccak.specs.Internal use
+    Absorbing, CAbsorbing, CSqueezing, PAbsorbs, PEnding, PGiving, cshake_prefix, cshake_suffix, parallel_whole
+from Rattle.tiny_keccak.specs.Sp800_185 use
+    block_count, block_hashes, cshake, left_encode, parallel_name, right_encode
+from Rattle.tiny_keccak.types use parallel_hash-ParallelHash, state-KeccakState
+from native.List use drop, drop-nil, length, length-take_of_le, replicate, take, take-append-drop, take_left
+from native.Nat use mod-add-mod
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub parallel_hash-put_hash-returns {𝓁} : parallel_hash-put_hash-returns-goal {𝓁}
+unfolding replicate
+parallel_hash-put_hash-returns known capacity suffix message part held block =
+    let c = 2 * known.args.bits in
+    let m = known.args.bits / 4 in
+    let hash = known.borrow-finalize.new in
+    let first = known.split_at_mut.result.0 in
+    let size : length first.old ≡ m =
+      ap length known.split_at_mut.ensures.front
+      ∙ length-take_of_le m (replicate 64 0) (omega only known.requires) in
+    let whole : length hash ≡ m = known.borrow-finalize.length ∙ size in
+    let piece : known.split_at.result.0.now ≡ cshake c part (c / 8) [] [] =
+      known.split_at.ensures.front
+      ∙ ap (take m)
+        (known.split_at_mut.ensures.writes_back
+          ∙ ap (λ it. it ++ known.split_at_mut.result.1.new) known.end-value.0)
+      ∙ ap (λ n. take n (hash ++ known.split_at_mut.result.1.new)) (sym whole)
+      ∙ take_left hash known.split_at_mut.result.1.new
+      ∙ known.finalize.ensures.taken c [ 1, 1, 1, 1 ] part block
+      ∙ ap (keccak c part [ 1, 1, 1, 1 ]) (size ∙ omega only) in
+    subst (λ it. Absorbing capacity suffix (message ++ it) known.args.state.new) piece
+      (known.update.ensures.value capacity suffix message held)
+
+pub parallel_hash-impl-ParallelHash-new-returns {𝓁} : parallel_hash-impl-ParallelHash-new-returns-goal {𝓁}
+parallel_hash-impl-ParallelHash-new-returns known =
+    let c = 2 * known.args.bits in
+    let b = known.args.block_size in
+    let custom = known.args.custom_string.now in
+    let prefix = cshake_prefix c parallel_name custom in
+    let suffix = cshake_suffix parallel_name custom in
+    record {
+      full = 0;
+      is_c = refl;
+      is_b = refl;
+      size = omega only;
+      count = refl;
+      rest = subst (λ it. Absorbing c [ 1, 1, 1, 1 ] it known.new.result) (sym (drop-nil (b * 0)))
+        (known.new.ensures.value [ 1, 1, 1, 1 ] (inr (inl (refl, refl))));
+      hashes = subst (λ it. Absorbing c suffix it known.borrow-left_encode.new)
+        (append_assoc prefix [] (left_encode b) ∙ ap (λ it. prefix ++ it) (sym (append-nil (left_encode b))))
+        (known.left_encode.ensures.value c suffix (prefix ++ []) known.new-state.ensures.value);
+    }
+
+pub parallel_hash-impl-ParallelHash-end-returns {𝓁} : parallel_hash-impl-ParallelHash-end-returns-goal {𝓁}
+parallel_hash-impl-ParallelHash-end-returns known c b custom message held =
+    let h = known.args.self in
+    let k = held.full in
+    let prefix = cshake_prefix c parallel_name custom in
+    let suffix = cshake_suffix parallel_name custom in
+    let final = known.if-used-ne0.state in
+    let finish : (count : ℕ) → block_count b message ≡ count → known.if-used-ne0.blocks ≡ count % 2 ^ 128 →
+        CAbsorbing c parallel_name custom (left_encode b ++ block_hashes c b message count) final →
+        CAbsorbing c parallel_name custom (parallel_whole c b message) known.borrow-right_encode.new
+      = λ count is_count is_blocks taken.
+        let hashes = left_encode b ++ block_hashes c b message count in
+        subst (λ it. Absorbing c suffix it known.borrow-right_encode.new)
+          (append_assoc prefix hashes (right_encode known.if-used-ne0.blocks)
+          ∙ ap (λ n. prefix ++ (hashes ++ right_encode n)) is_blocks
+          ∙ ap (λ n. prefix ++ ((left_encode b ++ block_hashes c b message n) ++ right_encode (n % 2 ^ 128)))
+            (sym is_count))
+          (known.right_encode.ensures.value c suffix (prefix ++ hashes) taken) in
+    let below : h.used < b = omega only (known.ranges.self-invariant.room, held.is_b) in
+    elim known.if-used-ne0.branch [
+      | inl way ↦
+        let part = drop (b * k) message in
+        let before = left_encode b ++ block_hashes c b message k in
+        let taken : Absorbing c suffix ((prefix ++ before) ++ cshake c part (c / 8) [] []) way.borrow-put_hash.new =
+          subst (λ n. Absorbing c suffix ((prefix ++ before) ++ cshake n part (n / 8) [] []) way.borrow-put_hash.new)
+            held.is_c
+            (way.put_hash.ensures.value c suffix (prefix ++ before) part held.hashes
+              (subst (λ n. Absorbing n [ 1, 1, 1, 1 ] part h.inner) (sym held.is_c) held.rest)) in
+        finish (suc k)
+          (counted b k h.used message held.size below (omega only way.if-used-ne0.is))
+          (way.blocks-is ∙ way.wrapping_add-blocks.ensures.value ∙ ap (λ n. (n + 1) % 2 ^ 128) held.count
+            ∙ mod-add-mod k (2 ^ 128) 1 ∙ ap (λ n. n % 2 ^ 128) {y = suc k} (omega only))
+          (subst (λ it. CAbsorbing c parallel_name custom (left_encode b ++ it) final)
+            (sym (hash-next c b message k (omega only (held.size, below))))
+            (subst (λ it. CAbsorbing c parallel_name custom
+                (left_encode b ++ (block_hashes c b message k ++ cshake c part (c / 8) [] [])) it)
+              (sym way.state-is)
+              (appended c custom b (block_hashes c b message k) (cshake c part (c / 8) [] [])
+                way.borrow-put_hash.new taken)))
+      | inr way ↦
+        finish k (counted-whole b k h.used message held.size (omega only below) way.if-used-ne0.is)
+          (way.blocks-is ∙ held.count)
+          (subst (λ it. CAbsorbing c parallel_name custom (left_encode b ++ block_hashes c b message k) it)
+            (sym way.state-is) held.hashes)
+    ]
+
+pub parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-init {𝓁} :
+    parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-init-goal {𝓁}
+parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-init known =
+    ([], refl, λ c b custom message held.
+      subst (λ it. PAbsorbs c b custom it known.args.self.old) (sym (append-nil message)) held)
+
+pub parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-preserved {𝓁} :
+    parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-preserved-goal {𝓁}
+parallel_hash-impl-Hasher-for-ParallelHash-update-blocks-preserved known =
+    let h = known.blocks.hasher in
+    let (done, joined, so_far) = known.blocks.invariant in
+    let first = known.split_at-first.result.0.now in
+    let others = known.split_at-first.result.1.now in
+    let gap = h.block_size - h.used in
+    let room = known.ranges-blocks.hasher-invariant.room in
+    let enough : gap ≤ length known.blocks.rest.now =
+      omega only (known.blocks-test.is, known.len.ensures.value) in
+    let fills : h.used + length first ≡ h.block_size =
+      omega only (ap length known.split_at-first.ensures.front,
+        length-take_of_le gap known.blocks.rest.now enough, room) in
+    let h2 : parallel_hash-ParallelHash = record {
+      state = known.borrow-put_hash.new; inner = known.new.result; block_size = h.block_size; used = 0;
+      bits = h.bits; blocks = known.wrapping_add.result; } in
+    (done ++ first,
+      append_assoc done first others
+      ∙ ap (λ it. done ++ it)
+        (ap₂ ◌++◌ known.split_at-first.ensures.front known.split_at-first.ensures.rest
+        ∙ take-append-drop gap known.blocks.rest.now)
+      ∙ joined,
+      λ c b custom message start.
+        let held = so_far c b custom message start in
+        let taken = message ++ done in
+        let k = held.full in
+        let part = drop (b * k) taken ++ first in
+        let prefix = cshake_prefix c parallel_name custom in
+        let suffix = cshake_suffix parallel_name custom in
+        let before = left_encode b ++ block_hashes c b taken k in
+        let inner : Absorbing c [ 1, 1, 1, 1 ] part known.borrow-update.new =
+          known.update.ensures.value c [ 1, 1, 1, 1 ] (drop (b * k) taken) held.rest in
+        let hashed : Absorbing c suffix ((prefix ++ before) ++ cshake c part (c / 8) [] []) known.borrow-put_hash.new =
+          subst (λ n. Absorbing c suffix ((prefix ++ before) ++ cshake n part (n / 8) [] []) known.borrow-put_hash.new)
+            held.is_c
+            (known.put_hash.ensures.value c suffix (prefix ++ before) part held.hashes
+              (subst (λ n. Absorbing n [ 1, 1, 1, 1 ] part known.borrow-update.new) (sym held.is_c) inner)) in
+        subst (λ it. PAbsorbs c b custom it h2) (append_assoc message done first)
+          (block-taken first h2 held fills refl refl refl known.wrapping_add.ensures.value
+            (subst (λ n. Absorbing n [ 1, 1, 1, 1 ] [] known.new.result) held.is_c
+              (known.new.ensures.value [ 1, 1, 1, 1 ] (inr (inl (refl, refl)))))
+            (appended c custom b (block_hashes c b taken k) (cshake c part (c / 8) [] [])
+              known.borrow-put_hash.new hashed)))
+
+pub parallel_hash-impl-Hasher-for-ParallelHash-update-returns {𝓁} :
+    parallel_hash-impl-Hasher-for-ParallelHash-update-returns-goal {𝓁}
+parallel_hash-impl-Hasher-for-ParallelHash-update-returns known v message start =
+    let h = known.blocks.hasher in
+    let (done, joined, so_far) = known.blocks.invariant in
+    let rest = known.blocks.rest.now in
+    let held = so_far v.0 v.1 v.2 message start in
+    let h2 : parallel_hash-ParallelHash = record {
+      state = h.state; inner = known.borrow-update-2.new; block_size = h.block_size;
+      used = h.used + known.len-2.result; bits = h.bits; blocks = h.blocks; } in
+    subst (λ it. PAbsorbs v.0 v.1 v.2 (message ++ known.args.input.now) it) (sym known.end-self)
+      (subst (λ it. PAbsorbs v.0 v.1 v.2 it h2) (append_assoc message done rest ∙ ap (λ it. message ++ it) joined)
+        (rest-taken rest h2 held refl refl (ap (λ n. h.used + n) known.len-2.ensures.value) refl
+          (known.update-2.ensures.value v.0 [ 1, 1, 1, 1 ] (drop (v.1 * held.full) (message ++ done)) held.rest)
+          refl))
+
+pub parallel_hash-impl-Hasher-for-ParallelHash-finalize-returns {𝓁} :
+    parallel_hash-impl-Hasher-for-ParallelHash-finalize-returns-goal {𝓁}
+parallel_hash-impl-Hasher-for-ParallelHash-finalize-returns known = record {
+    size = ap length known.end-output ∙ known.finalize.ensures.size;
+    taken = λ v message held.
+      let prefix = cshake_prefix v.0 parallel_name v.2 in
+      let suffix = cshake_suffix parallel_name v.2 in
+      let whole = parallel_whole v.0 v.1 message in
+      let bits = 8 * known.len.result in
+      let n = length known.args.output.old in
+      known.end-output
+      ∙ known.finalize.ensures.taken v.0 suffix ((prefix ++ whole) ++ right_encode bits)
+        (known.right_encode.ensures.value v.0 suffix (prefix ++ whole)
+          (known.end-state.ensures.value v.0 v.1 v.2 message held))
+      ∙ ap (λ it. keccak v.0 it suffix n)
+        (append_assoc prefix whole (right_encode bits)
+        ∙ ap (λ it. prefix ++ (whole ++ right_encode (8 * it))) known.len.ensures.value)
+      ∙ cshake-is v.0 (whole ++ right_encode (8 * n)) n parallel_name v.2;
+    given = λ v message given held. absurd held;
+  }
+
+pub parallel_hash-impl-IntoXof-for-ParallelHash-into_xof-returns {𝓁} :
+    parallel_hash-impl-IntoXof-for-ParallelHash-into_xof-returns-goal {𝓁}
+parallel_hash-impl-IntoXof-for-ParallelHash-into_xof-returns known c b custom message held =
+    let prefix = cshake_prefix c parallel_name custom in
+    let suffix = cshake_suffix parallel_name custom in
+    let whole = parallel_whole c b message in
+    subst (λ it. Absorbing c suffix it known.borrow-right_encode.new)
+      (append_assoc prefix whole (right_encode 0))
+      (known.right_encode.ensures.value c suffix (prefix ++ whole)
+        (known.end-state.ensures.value c b custom message held))
+
+pub parallel_hash-impl-Xof-for-ParallelHashXof-squeeze-returns {𝓁} :
+    parallel_hash-impl-Xof-for-ParallelHashXof-squeeze-returns-goal {𝓁}
+parallel_hash-impl-Xof-for-ParallelHashXof-squeeze-returns known = record {
+    size = ap length known.end-output ∙ known.squeeze.ensures.size;
+    first = λ v message held.
+      subst (λ it. PGiving v.0 v.1 v.2 message it known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. PGiving v.0 v.1 v.2 message known.borrow-squeeze.new it.state) (sym known.end-self)
+          (known.squeeze.ensures.first v.0 (cshake_suffix parallel_name v.2)
+              (cshake_prefix v.0 parallel_name v.2 ++ (parallel_whole v.0 v.1 message ++ right_encode 0)) held));
+    next = λ v message given held.
+      subst (λ it. PGiving v.0 v.1 v.2 message (given ++ it) known.args.self.new.state) (sym known.end-output)
+        (subst (λ it. PGiving v.0 v.1 v.2 message (given ++ known.borrow-squeeze.new) it.state) (sym known.end-self)
+          (known.squeeze.ensures.next v.0 (cshake_suffix parallel_name v.2) (cshake_prefix v.0 parallel_name v.2 ++
+              (parallel_whole v.0 v.1 message ++ right_encode 0)) given held));
+    stream = λ v message given held.
+      held.1.output ∙ cshake-is v.0 (parallel_whole v.0 v.1 message ++ right_encode 0) (length given) parallel_name v.2;
+  }

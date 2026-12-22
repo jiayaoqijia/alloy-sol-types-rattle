@@ -1,0 +1,180 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Writing and reading the types of one word, and `bytes` and `string`
+
+from RattleGenerated.Prelude use ThisTarget
+mod Values ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, None, Ok, Some
+from Rattle.alloy_sol_types.specs use packed, padding, word
+from Rattle.alloy_sol_types.crate.proofs.Reading use word-length
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.alloy_sol_types.crate.needs as needs
+from native.List use drop, drop_left, length, lengths, elements, replicate, take
+from Rattle.alloy_sol_types.specs use AreBytes
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from native.Nat use div-add-mod
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub value-put_word-returns {𝓁} : needs.value-put_word-returns-goal {𝓁}
+value-put_word-returns known =
+    let v : known.new-word.result ≡ known.args.n =
+      known.new-word.ensures.value ∙ omega only (known.high.is, known.low.is, div-add-mod known.args.n 18446744073709551616) in
+    let bytes : known.to_be_bytes.result ≡ word known.args.n = known.to_be_bytes.ensures.value ∙ ap word v in
+    grind (with_elements, elements, lengths, append-nil, append_assoc, bytes)
+
+pub value-impl-SolValue-for-U256-decode_body-returns {𝓁} : needs.value-impl-SolValue-for-U256-decode_body-returns-goal {𝓁}
+value-impl-SolValue-for-U256-decode_body-returns known =
+    let got = known.take_word.ensures in
+    elim known.match-take_word.branch [
+        inl way ↦
+          let n = way.in-Some.field-0 in
+          let w = got.found n way.in-Some.is in
+          record {
+            found = λ it is. let eq : n ≡ it = cc (way.value-is, is) in subst (λ x. (x < 2 ^ 256) × (known.args.input.old.now ≡ word x ++ known.args.input.new.now)) eq (w.1, w.0);
+            only = λ it is other rest small same.
+              let eq : n ≡ it = cc (way.value-is, is) in
+              let o = got.only n way.in-Some.is other rest small same in
+              (sym eq ∙ o.0, o.1);
+            missing = λ error is. absurd (cc (way.value-is, is));
+          }
+      | inr way ↦
+          record {
+            found = λ it is. absurd (cc (way.value-is, is));
+            only = λ it is. absurd (cc (way.value-is, is));
+            missing = λ error is other rest small same. got.missing way.in-None.is other rest same;
+          }
+    ]
+
+pub cancel-front : (xs ys zs : List ℕ) → xs ++ ys ≡ xs ++ zs → ys ≡ zs
+cancel-front xs ys zs same = sym (drop_left xs ys) ∙ ap (drop (length xs)) same ∙ drop_left xs zs
+
+pub twelve : replicate {A = ℕ} 12 0 ≡ 0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ [])))))))))))
+unfolding replicate
+twelve = refl
+
+pub value-impl-SolValue-for-Address-encode_body-returns {𝓁} :
+    needs.value-impl-SolValue-for-Address-encode_body-returns-goal {𝓁}
+value-impl-SolValue-for-Address-encode_body-returns known =
+    grind (with_elements, elements, lengths, append-nil, append_assoc, twelve)
+
+pub value-impl-SolValue-for-Address-decode_body-returns {𝓁} :
+    needs.value-impl-SolValue-for-Address-decode_body-returns-goal {𝓁}
+value-impl-SolValue-for-Address-decode_body-returns known =
+    let old = known.args.input.old.now in
+    let new = known.args.input.new.now in
+    let mid = known.borrow-take_zeros.new.now in
+    let zeros : old ≡ replicate 12 0 ++ mid = known.take_zeros.ensures.found known.if-not-take_zeros.is in
+    let bytes = known.in-Some.field-0 in
+    let got = known.take_bytes.ensures.found bytes known.in-Some.is in
+    let whole = known.borrow-copy_from_slice.new in
+    let copy : whole ≡ bytes.now = known.copy_from_slice.ensures.value in
+    let rest_is : mid ≡ bytes.now ++ new = got.0 in
+    record {
+      found = λ it is.
+        let f : it.field-0 ≡ whole = cc (is) in
+        let line : old ≡ (replicate 12 0 ++ whole) ++ new =
+          zeros ∙ ap (λ m. replicate 12 0 ++ m) rest_is ∙ sym (append_assoc (replicate 12 0) bytes.now new)
+          ∙ ap (λ w. (replicate 12 0 ++ w) ++ new) (sym copy) in
+        subst (λ w. (AreBytes w × (length w ≡ 20)) × (old ≡ (replicate 12 0 ++ w) ++ new)) (sym f)
+          ((known.ranges-returned-whole.whole-items, known.ranges-returned-whole.whole-length), line);
+      only = λ it is other rest each same.
+        let f : it.field-0 ≡ whole = cc (is) in
+        let mid_is : mid ≡ other.field-0 ++ rest =
+          cancel-front (replicate 12 0) mid (other.field-0 ++ rest)
+            (sym zeros ∙ same ∙ append_assoc (replicate 12 0) other.field-0 rest) in
+        let o = known.take_bytes.ensures.only bytes known.in-Some.is other.field-0 rest each.1 mid_is in
+        (ap (λ w. record { field-0 = w }) (f ∙ copy ∙ o.0), o.1);
+      missing = λ error is. absurd (cc (is));
+    }
+
+-- ---- `bytes` and `string`
+
+pub value-take_packed-returns-clause-only {𝓁} : needs.value-take_packed-returns-clause-only-goal {𝓁}
+value-take_packed-returns-clause-only known it is bytes rest few same =
+    let len = length bytes in
+    let pad = replicate (padding len) 0 in
+    let w = known.take_word.ensures.only known.in-Some.field-0 known.in-Some.is len ((bytes ++ pad) ++ rest)
+      (omega only (few)) (same ∙ append_assoc (word len) (bytes ++ pad) rest) in
+    let n_is : known.in-Some-to_u64.field-0 ≡ len =
+      grind (known.to_u64.ensures.value, known.in-Some-to_u64.is, w.0, few) in
+    let b = known.take_bytes.ensures.only known.in-Some-take_bytes.field-0 known.in-Some-take_bytes.is bytes (pad ++ rest)
+      (sym (known.len.is ∙ n_is)) (w.1 ∙ append_assoc bytes pad rest) in
+    let eq : it ≡ known.in-Some-take_bytes.field-0 = cc (is) in
+    let zeros = known.take_zeros.ensures.found known.if-not-take_zeros.is in
+    let count : (32 - known.len.result % 32) % 32 ≡ padding len = ap (λ k. (32 - k % 32) % 32) (known.len.is ∙ n_is) in
+    let tail = cancel-front pad known.args.input.new.now rest
+      (sym (ap (λ k. replicate k 0 ++ known.args.input.new.now) count) ∙ sym zeros ∙ b.1) in
+    (ap (λ x. x.now) eq ∙ b.0, tail)
+
+pub zeros-snoc : (n : ℕ) → replicate {A = ℕ} (suc n) 0 ≡ replicate n 0 ++ [ 0 ]
+unfolding replicate
+zeros-snoc zero = refl
+zeros-snoc (suc n) = ap (λ l. 0 ∷ l) (zeros-snoc n)
+
+pub value-put_zeros-loop-i-preserved {𝓁} : needs.value-put_zeros-loop-i-preserved-goal {𝓁}
+value-put_zeros-loop-i-preserved known =
+    grind (with_elements, elements, lengths, append-nil, append_assoc, zeros-snoc known.loop-i.i)
+
+pub value-impl-SolValue-for-Bytes-decode_body-returns {𝓁} :
+    needs.value-impl-SolValue-for-Bytes-decode_body-returns-goal {𝓁}
+value-impl-SolValue-for-Bytes-decode_body-returns known =
+    let old = known.args.input.old.now in
+    let new = known.args.input.new.now in
+    let bytes = known.in_ok-bytes.field-0 in
+    let got = known.take_packed-bytes.ensures in
+    let g = got.found bytes known.in_ok-bytes.is in
+    let copied : known.to_vec.result ≡ bytes.now = equal_clones _ _ known.to_vec.ensures.value in
+    record {
+      found = λ it is.
+        let f : it.field-0 ≡ known.to_vec.result = cc (is) in
+        subst (λ v. (AreBytes v × (length v < 2 ^ 64)) × (old ≡ packed v ++ new)) (sym (f ∙ copied))
+          ((known.ranges-value-field-0.value-items, g.1), g.0);
+      only = λ it is other rest each same.
+        let f : it.field-0 ≡ known.to_vec.result = cc (is) in
+        let o = got.only bytes known.in_ok-bytes.is other.field-0 rest each.1 same in
+        (ap (λ v. record { field-0 = v }) (f ∙ copied ∙ o.0), o.1);
+      missing = λ error is. absurd (cc (is));
+    }
+
+pub value-impl-SolValue-for-String-decode_body-returns {𝓁} :
+    needs.value-impl-SolValue-for-String-decode_body-returns-goal {𝓁}
+value-impl-SolValue-for-String-decode_body-returns known =
+    let old = known.args.input.old.now in
+    let new = known.args.input.new.now in
+    let bytes = known.in_ok-bytes.field-0 in
+    let got = known.take_packed-bytes.ensures in
+    let g = got.found bytes known.in_ok-bytes.is in
+    let copied : known.to_vec.result ≡ bytes.now = equal_clones _ _ known.to_vec.ensures.value in
+    elim known.match-from_utf8.branch [
+        inl way ↦
+          let text = way.in-Ok.field-0 in
+          let ok : IsUtf8 known.to_vec.result × (text ≡ known.to_vec.result) =
+            rw way.in-Ok.is at known.from_utf8.ensures.value in
+          let same_text : text ≡ bytes.now = ok.1 ∙ copied in
+          record {
+            found = λ it is.
+              let f : it ≡ text = cc (way.value-2-is, is) in
+              subst (λ v. (IsUtf8 v × (length v < 2 ^ 64)) × (old ≡ packed v ++ new)) (sym (f ∙ same_text))
+                ((subst IsUtf8 copied ok.0, g.1), g.0);
+            only = λ it is other rest each same.
+              let f : it ≡ text = cc (way.value-2-is, is) in
+              let o = got.only bytes known.in_ok-bytes.is other rest each.1 same in
+              (f ∙ same_text ∙ o.0, o.1);
+            missing = λ error is. absurd (cc (way.value-2-is, is));
+          }
+      | inr way ↦
+          let bad : ¬ (IsUtf8 known.to_vec.result) = rw way.in-Err.is at known.from_utf8.ensures.value in
+          record {
+            found = λ it is. absurd (cc (way.value-2-is, is));
+            only = λ it is. absurd (cc (way.value-2-is, is));
+            missing = λ error is other rest each same.
+              let o = got.only bytes known.in_ok-bytes.is other rest each.1 same in
+              bad (subst IsUtf8 (sym (copied ∙ o.0)) each.0);
+          }
+    ]

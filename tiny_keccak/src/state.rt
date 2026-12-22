@@ -1,0 +1,95 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A sponge that first takes a message and then gives its output, as `KeccakState` in the crate's `lib.rs`.
+
+use crate::keccakf::KeccakF1600;
+use crate::{
+    ossl_sha3_init, ossl_sha3_squeeze, ossl_sha3_update, sha3_pad_absorb, KECCAK1600_CTX, KECCAK1600_XOF,
+};
+
+/// `taking` counts until the first output, and `giving` after that.
+#[derive(Clone, Copy)]
+pub struct KeccakState {
+    pub(crate) taking: KECCAK1600_CTX,
+    pub(crate) giving: KECCAK1600_XOF,
+    pub(crate) squeezing: bool,
+}
+
+impl KeccakState {
+    /// A sponge with a capacity of `2 * bits` bits, whose padding starts with the byte `delim`.
+    pub(crate) fn new(delim: u8, bits: usize) -> KeccakState
+        requires { (128 ≤ bits) × (bits ≤ 512) × (bits % 32 ≡ 0) }
+        ensures {
+            (suffix : List ℕ) → specs.Domain suffix delim → specs.Absorbing (2 * bits) suffix [] result
+        }
+    {
+        let rate = (1600 - 2 * bits) / 8;
+        KeccakState {
+            taking: ossl_sha3_init(delim, bits),
+            giving: KECCAK1600_XOF { A: [0; 25], block_size: rate, num: 0, buf: [0; 168] },
+            squeezing: false,
+        }
+    }
+
+    /// Appends `input` to the message. After an output the crate goes on with the state as it is, which no
+    /// standard defines, and so does this: then the contract says nothing.
+    pub(crate) fn update(&mut self, input: &[u8])
+        ensures {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self.old →
+              specs.Absorbing capacity suffix (message ++ input.now) self.new
+        }
+    {
+        if self.squeezing {
+            let mut a = self.giving.A;
+            if self.giving.num == self.giving.block_size {
+                KeccakF1600(&mut a);
+            }
+            KeccakF1600(&mut a);
+            self.taking.A = a;
+            self.taking.bufsz = 0;
+            self.squeezing = false;
+        }
+        ossl_sha3_update(&mut self.taking, input);
+    }
+
+    /// Writes the next bytes of the output into `output`. The first call pads the message.
+    pub(crate) fn squeeze(&mut self, output: &mut [u8])
+        ensures size { length output.new ≡ length output.old }
+        ensures first {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self.old →
+              specs.Squeezing capacity suffix message output.new self.new
+        }
+        ensures next {
+            (capacity : ℕ) (suffix message given : List ℕ) →
+              specs.Squeezing capacity suffix message given self.old →
+              specs.Squeezing capacity suffix message (given ++ output.new) self.new
+        }
+    {
+        if !self.squeezing {
+            self.giving = sha3_pad_absorb(&self.taking);
+            self.squeezing = true;
+        }
+        ossl_sha3_squeeze(&mut self.giving, output);
+    }
+
+    /// Fills `output` with the next bytes of the output, which are the first ones unless `squeeze` ran.
+    pub(crate) fn finalize(self, output: &mut [u8])
+        ensures size { length output.new ≡ length output.old }
+        ensures taken {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self →
+              output.new ≡ specs.keccak capacity message suffix (length output.old)
+        }
+        ensures given {
+            (capacity : ℕ) (suffix message given : List ℕ) →
+              specs.Squeezing capacity suffix message given self →
+              given ++ output.new ≡ specs.keccak capacity message suffix (length given + length output.old)
+        }
+    {
+        let mut state = self;
+        state.squeeze(output);
+    }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "alloy-sol-types-rattle",
+  "version": "0.1.0",
+  "description": "Use alloy-sol-types-rattle, the ABI encoding of Solidity (the crate alloy-sol-types 1.8.1) with proofs for Rattle: what is written comes back, strict decoding accepts only the encoding of a value, and an accepted input is the encoding of the result.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/alloy-sol-types-rattle",
+  "repository": "https://github.com/jiayaoqijia/alloy-sol-types-rattle"
+}

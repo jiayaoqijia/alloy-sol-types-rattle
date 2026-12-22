@@ -1,0 +1,174 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! `int8` to `int256`. A signed number is written as its word modulo 2^256, so a negative one has ones in front.
+
+use crate::error::Error;
+use crate::reading::take_word;
+use crate::value::{put_word, SolValue};
+use word::U256;
+
+/// Writes a number of 128 bits or fewer as a word, in two's complement.
+pub(crate) fn put_signed(out: &mut Vec<u8>, x: i128)
+    ensures { out.new ≡ out.old ++ specs.word (specs.twos x) }
+{
+    if x >= 0 {
+        put_word(out, x as u128);
+    } else {
+        let size = (-(x + 1)) as u128;
+        let low = 340282366920938463463374607431768211455 - size;
+        let word = U256::new(
+            (low % 18446744073709551616) as u64,
+            (low / 18446744073709551616) as u64,
+            18446744073709551615,
+            18446744073709551615,
+        );
+        out.extend_from_slice(&word.to_be_bytes());
+    }
+}
+
+/// The number of `bits` bits whose word is `n`, if there is one
+pub(crate) fn signed_of(n: &U256, bits: u32) -> Option<i128>
+    requires { (1 ≤ bits) × (bits ≤ 128) }
+    ensures found { (x : _) → result ≡ Some x → (specs.twos x ≡ n.now) × specs.in_bits bits x }
+    ensures missing { result ≡ None → (x : _) → specs.in_bits bits x → specs.twos x ≢ n.now }
+{
+    n.bounded();
+    let half: u128 = 1 << (bits - 1);
+    match n.to_u128() {
+        Some(v) => {
+            if v < half {
+                Some(v as i128)
+            } else {
+                None
+            }
+        }
+        None => match n.high_ones() {
+            Some(v) => {
+                if v > 340282366920938463463374607431768211455 - half {
+                    let size = (340282366920938463463374607431768211455 - v) as i128;
+                    Some(-size - 1)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        },
+    }
+}
+
+macro_rules! signed {
+    ($($type:ident $bits:literal)*) => { $(
+        /// `intN`
+        impl SolValue for $type {
+            ghost encoding = { λ it. specs.word (specs.twos it) };
+            ghost fits = { λ it. specs.in_bits $bits it };
+            ghost dynamic = { false };
+            ghost size = { 32 };
+            ghost tuple = { false };
+
+            fn is_dynamic() -> bool {
+                false
+            }
+
+            #[inline]
+            fn is_tuple() -> bool {
+                false
+            }
+
+            fn head_size() -> Option<usize> {
+                Some(32)
+            }
+
+            fn encode_body(&self, out: &mut Vec<u8>) {
+                put_signed(out, *self as i128);
+            }
+
+            fn decode_body(input: &mut &[u8]) -> Result<$type, Error> {
+                let n = match take_word(input) {
+                    Some(n) => n,
+                    None => return Err(Error::Overrun),
+                };
+                match signed_of(&n, $bits) {
+                    Some(x) => Ok(x as $type),
+                    None => Err(Error::TypeCheckFail),
+                }
+            }
+        }
+    )* };
+}
+
+signed! { i8 8 i16 16 i32 32 i64 64 i128 128 }
+
+/// The word of a number of 128 bits or fewer, in two's complement
+fn signed_word(x: i128) -> U256
+    ensures { result ≡ specs.twos x }
+{
+    if x >= 0 {
+        let n = x as u128;
+        U256::new((n % 18446744073709551616) as u64, (n / 18446744073709551616) as u64, 0, 0)
+    } else {
+        let size = (-(x + 1)) as u128;
+        let low = 340282366920938463463374607431768211455 - size;
+        U256::new(
+            (low % 18446744073709551616) as u64,
+            (low / 18446744073709551616) as u64,
+            18446744073709551615,
+            18446744073709551615,
+        )
+    }
+}
+
+/// `int256`: a number from -2^255 to 2^255 - 1, kept as its word modulo 2^256
+#[derive(Clone, Copy, Eq, PartialEq, Drop)]
+pub struct I256(pub U256);
+
+impl I256 {
+    /// The number `x`
+    pub fn from_i128(x: i128) -> I256
+        ensures { result.field-0 ≡ specs.twos x }
+    {
+        I256(signed_word(x))
+    }
+
+    /// The number, if it has 128 bits or fewer
+    pub fn to_i128(&self) -> Option<i128>
+        ensures found { (x : _) → result ≡ Some x → (specs.twos x ≡ self.now.field-0) × specs.in_bits 128 x }
+        ensures missing { result ≡ None → (x : _) → specs.in_bits 128 x → specs.twos x ≢ self.now.field-0 }
+    {
+        signed_of(&self.0, 128)
+    }
+
+}
+
+impl SolValue for I256 {
+    ghost encoding = { λ it. specs.word it.field-0 };
+    ghost fits = { λ it. it.field-0 < 2 ^ 256 };
+    ghost dynamic = { false };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        false
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.0.to_be_bytes());
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<I256, Error> {
+        match take_word(input) {
+            Some(n) => Ok(I256(n)),
+            None => Err(Error::Overrun),
+        }
+    }
+}

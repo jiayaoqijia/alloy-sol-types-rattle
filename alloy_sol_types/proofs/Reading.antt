@@ -1,0 +1,132 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking words, zeros and bytes from the front of the input
+
+from RattleGenerated.Prelude use ThisTarget
+mod Reading ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some
+from Rattle.alloy_sol_types.specs use word
+from Rattle.alloy_sol_types.specs.Lemmas.Numbers use length-big_endian, read_back, written_back
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-front, number_below
+use Rattle.alloy_sol_types.crate.needs as needs
+from native.List use
+    drop, drop_left, get_elem?, length, length-replicate, length-take_of_le, replicate, take, take-append-drop,
+    take_left, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Words
+
+pub word-length : (n : ℕ) → length (word n) ≡ 32
+word-length n = length-big_endian 32 n
+
+pub word-of_bytes : (bytes : List ℕ) → AreBytes bytes → length bytes ≡ 32 → word (of_big_endian bytes) ≡ bytes
+word-of_bytes bytes each len = subst (λ k. big_endian k (of_big_endian bytes) ≡ bytes) len (written_back bytes each)
+
+pub word-back : (n : ℕ) → n < 2 ^ 256 → of_big_endian (word n) ≡ n
+word-back n small = read_back 32 n (subst (λ it. n < it) (bits_of_bytes 32) small)
+
+pub reading-take_word-returns-clause-found {𝓁} : needs.reading-take_word-returns-clause-found-goal {𝓁}
+reading-take_word-returns-clause-found known n is =
+    elim known.match-take_bytes.branch [
+        inl way ↦
+          let bytes = way.in-Some.field-0 in
+          let got = known.take_bytes.ensures.found bytes way.in-Some.is in
+          let eq : way.read.result ≡ n = cc (way.value-is, is) in
+          let value : n ≡ of_big_endian bytes.now =
+            sym eq ∙ way.read.ensures.value ∙ ap of_big_endian (take_of_length-le bytes.now {i = 32} (omega only (got.1))) in
+          let each : AreBytes bytes.now =
+            bytes-front bytes.now known.args.input.new.now (subst AreBytes got.0 known.ranges.input-items) in
+          let below : of_big_endian bytes.now < 256 ^ 32 =
+            subst (λ k. of_big_endian bytes.now < 256 ^ k) got.1 (number_below bytes.now each) in
+          ( got.0 ∙ ap (λ it. it ++ known.args.input.new.now)
+              (sym (ap word value ∙ word-of_bytes bytes.now each got.1))
+          , omega only (value, below, bits_of_bytes 32) )
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+pub reading-take_word-returns-clause-only {𝓁} : needs.reading-take_word-returns-clause-only-goal {𝓁}
+reading-take_word-returns-clause-only known n is m rest small same =
+    elim known.match-take_bytes.branch [
+        inl way ↦
+          let bytes = way.in-Some.field-0 in
+          let got = known.take_bytes.ensures.only bytes way.in-Some.is (word m) rest (word-length m) same in
+          let eq : way.read.result ≡ n = cc (way.value-is, is) in
+          let full : take 32 (drop 0 bytes.now) ≡ word m =
+            ap (take 32) got.0 ∙ take_of_length-le (word m) {i = 32} (omega only (word-length m)) in
+          (sym eq ∙ way.read.ensures.value ∙ ap of_big_endian full ∙ word-back m small, got.1)
+      | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+pub reading-take_word-returns-clause-missing {𝓁} : needs.reading-take_word-returns-clause-missing-goal {𝓁}
+reading-take_word-returns-clause-missing known is m rest same =
+    elim known.match-take_bytes.branch [
+        inl way ↦ absurd (cc (way.value-is, is))
+      | inr way ↦
+          let short = known.take_bytes.ensures.missing way.in-None.is in
+          omega only (short, ap length same, word-length m)
+    ]
+
+-- ---- Zeros
+
+pub zeros-at : (count i : ℕ) (rest : List ℕ) → i < count → get_elem? (replicate count 0 ++ rest) i ≡ some 0
+unfolding replicate
+zeros-at zero i rest small = absurd (omega only (small))
+zeros-at (suc count) zero rest small = refl
+zeros-at (suc count) (suc i) rest small = zeros-at count i rest (omega only (small))
+
+pub zeros-front : (count : ℕ) (xs : List ℕ) → count ≤ length xs →
+    ((j : ℕ) → j < count → get_elem? xs j ≡ some 0) → xs ≡ replicate count 0 ++ drop count xs
+unfolding replicate
+zeros-front zero xs _ _ = refl
+zeros-front (suc count) [] long _ = absurd (omega only (long))
+zeros-front (suc count) (x ∷ xs) long zeros =
+    let first : x ≡ 0 = cc (zeros 0 (omega only)) in
+    let rest = zeros-front count xs (omega only (long)) (λ j small. zeros (suc j) (omega only (small))) in
+    ap₂ (λ a b. a ∷ b) first rest
+
+pub reading-take_zeros-returns-then-data-ne0-clause-missing {𝓁} :
+    needs.reading-take_zeros-returns-then-data-ne0-clause-missing-goal {𝓁}
+reading-take_zeros-returns-then-data-ne0-clause-missing known _ rest same =
+    let zero = zeros-at known.args.count known.loop-i.i rest known.loop-i-test.is in
+    known.if-data-ne0.is (cc (known.element-data.is, ap (λ it. get_elem? it known.loop-i.i) same, zero))
+
+pub reading-take_zeros-returns-clause-found {𝓁} : needs.reading-take_zeros-returns-clause-found-goal {𝓁}
+reading-take_zeros-returns-clause-found known _ =
+    let inv = known.loop-i.invariant in
+    let all : known.loop-i.i ≡ known.args.count = omega only (inv.0, known.loop-i-test.is) in
+    let zeros = λ (j : ℕ) (small : j < known.args.count). inv.2 j (omega only (small, all)) in
+    zeros-front known.args.count known.args.input.old.now (omega only (inv.1)) zeros
+    ∙ ap (λ it. replicate known.args.count 0 ++ it)
+        (sym (ap (λ it. it.now) known.end-input ∙ known.split_at-rest.ensures.rest))
+
+-- ---- Bytes, from parity-scale-codec-rattle
+
+pub reading-take_bytes-returns-clause-found {𝓁} : needs.reading-take_bytes-returns-clause-found-goal {𝓁}
+reading-take_bytes-returns-clause-found known it is =
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let parts = known.split_at-front.result in
+    let eq : parts.0 ≡ it = grind_qf only (is) in
+    let front : it.now ≡ take size input = ap (λ x. x.now) (sym eq) ∙ known.split_at-front.ensures.front in
+    let rest : known.args.buf.new.now ≡ drop size input = ap (λ x. x.now) known.end-buf ∙ known.split_at-front.ensures.rest in
+    ( sym (take-append-drop size input) ∙ ap₂ (λ a c. a ++ c) (sym front) (sym rest)
+    , ap length front ∙ length-take_of_le size input (omega (known.if-len-size.is, known.len.ensures.value)) )
+
+pub reading-take_bytes-returns-clause-only {𝓁} : needs.reading-take_bytes-returns-clause-only-goal {𝓁}
+reading-take_bytes-returns-clause-only known it is bytes rest len same =
+    let input = known.args.buf.old.now in
+    let size = known.args.size in
+    let parts = known.split_at-front.result in
+    let eq : parts.0 ≡ it = grind_qf only (is) in
+    let front : it.now ≡ take size input = ap (λ x. x.now) (sym eq) ∙ known.split_at-front.ensures.front in
+    let after : known.args.buf.new.now ≡ drop size input = ap (λ x. x.now) known.end-buf ∙ known.split_at-front.ensures.rest in
+    ( front ∙ ap (take size) same ∙ subst (λ k. take k (bytes ++ rest) ≡ bytes) len (take_left bytes rest)
+    , after ∙ ap (drop size) same ∙ subst (λ k. drop k (bytes ++ rest) ≡ rest) len (drop_left bytes rest) )
+

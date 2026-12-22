@@ -1,0 +1,87 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The encodings of NIST SP 800-185, written straight into a message.
+
+use crate::state::KeccakState;
+
+/// The digits of a number to the base 256, the highest first: those of `buffer` from `at` on
+#[derive(Clone, Copy)]
+struct Digits {
+    buffer: [u8; 16],
+    at: usize,
+}
+
+fn digits(x: u128) -> Digits
+    ensures size { length result.buffer ≡ 16 }
+    ensures range { result.at < 16 }
+    ensures value { drop result.at result.buffer ≡ specs.digits 255 x }
+{
+    let mut buffer = [0; 16];
+    let mut at = 16;
+    let mut rest = x;
+    while rest >= 256 {
+        at -= 1;
+        buffer[at] = (rest % 256) as u8;
+        rest /= 256;
+    }
+    at -= 1;
+    buffer[at] = rest as u8;
+    Digits { buffer, at }
+}
+
+impl KeccakState {
+    /// Appends `left_encode(x)`.
+    pub(crate) fn left_encode(&mut self, x: u128)
+        ensures {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self.old →
+              specs.Absorbing capacity suffix (message ++ specs.left_encode x) self.new
+        }
+    {
+        let digits = digits(x);
+        self.update(&[(16 - digits.at) as u8]);
+        self.update(digits.buffer.split_at(digits.at).1);
+    }
+
+    /// Appends `right_encode(x)`.
+    pub(crate) fn right_encode(&mut self, x: u128)
+        ensures {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self.old →
+              specs.Absorbing capacity suffix (message ++ specs.right_encode x) self.new
+        }
+    {
+        let digits = digits(x);
+        self.update(digits.buffer.split_at(digits.at).1);
+        self.update(&[(16 - digits.at) as u8]);
+    }
+
+    /// Appends `encode_string(string)`. The number of bits needs more than 64 bits if the string has 2^61
+    /// bytes.
+    pub(crate) fn encode_string(&mut self, string: &[u8])
+        ensures {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self.old →
+              specs.Absorbing capacity suffix (message ++ specs.encode_string string.now) self.new
+        }
+    {
+        self.left_encode(8 * string.len() as u128);
+        self.update(string);
+    }
+
+    /// Appends zeros up to the end of the block, and none if the message is whole blocks.
+    pub(crate) fn fill_block(&mut self)
+        ensures {
+            (capacity : ℕ) (suffix message : List ℕ) →
+              specs.Absorbing capacity suffix message self.old →
+              specs.Absorbing capacity suffix
+                (message ++ specs.fill_zeros (specs.rate capacity) (length message)) self.new
+        }
+    {
+        let used = self.taking.bufsz;
+        let count = if used == 0 { 0 } else { self.taking.block_size - used };
+        let zeros = [0; 168];
+        self.update(zeros.split_at(count).0);
+    }
+}

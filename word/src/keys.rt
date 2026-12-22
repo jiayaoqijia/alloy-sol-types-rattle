@@ -1,0 +1,17 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! `==` for numbers
+
+use crate::U256;
+
+impl PartialEq for U256 {
+    ghost eq = { eqb };
+
+    #[inline]
+    fn eq(&self, other: &U256) -> bool {
+        self.is(other)
+    }
+}
+
+impl Eq for U256 {}

@@ -1,0 +1,59 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, log2, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_powers
+use Rattle.word.crate.needs as needs
+from Rattle.word.crate.proofs.Numbers use log2_above
+from native.Bits use bit_or-eq-zero_iff
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub mod Bytes
+pub mod Numbers
+
+pub ruleset default_tactic = with_powers
+
+pub bits-impl-U256-to_u64-returns {𝓁} : needs.bits-impl-U256-to_u64-returns-goal {𝓁}
+bits-impl-U256-to_u64-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff (bit_or it.w1 it.w2) it.w3, bit_or-eq-zero_iff it.w1 it.w2)
+
+pub bits-impl-U256-to_u128-returns {𝓁} : needs.bits-impl-U256-to_u128-returns-goal {𝓁}
+bits-impl-U256-to_u128-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff it.w2 it.w3)
+
+pub bits-impl-U256-bit_length-returns-then-w3-ne0 {𝓁} : needs.bits-impl-U256-bit_length-returns-then-w3-ne0-goal {𝓁}
+bits-impl-U256-bit_length-returns-then-w3-ne0 known =
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let some : 0 < it.w3 = omega only known.if-w3-ne0.is in
+    let l = it.w0 + 2 ^ 64 * it.w1 + 2 ^ 128 * it.w2 in
+    let small : l < 2 ^ 192 = omega only (r.self-w0, r.self-w1, r.self-w2) in
+    let same : known.args.self.now ≡ l + 2 ^ 192 * it.w3 = it.is in
+    let place = ap log2 same ∙ log2_above 192 l it.w3 small some in
+    grind_qf only (place, same, some, known.leading_zeros.ensures.value.above_one some)
+
+pub bits-impl-U256-bit_length-returns-then-w2-ne0 {𝓁} : needs.bits-impl-U256-bit_length-returns-then-w2-ne0-goal {𝓁}
+bits-impl-U256-bit_length-returns-then-w2-ne0 known =
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let some : 0 < it.w2 = omega only known.if-w2-ne0.is in
+    let l = it.w0 + 2 ^ 64 * it.w1 in
+    let small : l < 2 ^ 128 = omega only (r.self-w0, r.self-w1) in
+    let same : known.args.self.now ≡ l + 2 ^ 128 * it.w2 = it.is ∙ omega only known.if-w3-ne0.is in
+    let place = ap log2 same ∙ log2_above 128 l it.w2 small some in
+    grind_qf only (place, same, some, known.leading_zeros-then-w2-ne0.ensures.value.above_one some)
+
+pub bits-impl-U256-bit_length-returns-then-w1-ne0 {𝓁} : needs.bits-impl-U256-bit_length-returns-then-w1-ne0-goal {𝓁}
+bits-impl-U256-bit_length-returns-then-w1-ne0 known =
+    let it = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let some : 0 < it.w1 = omega only known.if-w1-ne0.is in
+    let same : known.args.self.now ≡ it.w0 + 2 ^ 64 * it.w1 =
+      it.is ∙ omega only (known.if-w3-ne0.is, known.if-w2-ne0.is) in
+    let place = ap log2 same ∙ log2_above 64 it.w0 it.w1 r.self-w0 some in
+    grind_qf only (place, same, some, known.leading_zeros-then-w1-ne0.ensures.value.above_one some)

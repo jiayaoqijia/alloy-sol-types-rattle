@@ -1,0 +1,164 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on the encodings of SP 800-185. None of them speaks of the code.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tiny_keccak.specs.Fips use keccak, rate
+from Rattle.tiny_keccak.specs.Internal use cshake_prefix, cshake_suffix
+from Rattle.tiny_keccak.specs.Sp800_185 use
+    both_empty, bytepad, cshake, digits, encode_string, encode_tuple, fill_zeros, left_encode
+from native.Bool use ltb
+from native.List use
+    drop, drop_of_length-le, length, length-append, length-replicate, replicate, set, take,
+    take-replicate
+from native.Nat use div-add-mod, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mod_self, mul-add-mod_self_left, pow-add
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Digits
+
+pub digits-last : (more x : ℕ) → x < 256 → digits more x ≡ [ x ]
+digits-last zero x below = refl
+digits-last (suc more) x below =
+    let is : ltb x 256 ≡ true = grind only below in
+    ap (λ b. cond b [ x ] (digits more (x / 256) ++ [ x % 256 ])) is
+
+pub digits-next : (more x : ℕ) → 256 ≤ x → digits (suc more) x ≡ digits more (x / 256) ++ [ x % 256 ]
+digits-next more x above =
+    let is : ltb x 256 ≡ false = grind only above in
+    ap (λ b. cond b [ x ] (digits more (x / 256) ++ [ x % 256 ])) is
+
+pub drop-written : (buffer : List ℕ) (i x : ℕ) → i < length buffer →
+    drop i (set buffer i x) ≡ x ∷ drop (suc i) buffer
+drop-written [] i x below = absurd (omega only below)
+drop-written (y ∷ rest) zero x below = refl
+drop-written (y ∷ rest) (suc i) x below = drop-written rest i x (omega only below)
+
+-- One digit goes into the buffer.
+pub digit-written : (x rest : ℕ) (buffer : List ℕ) (at at2 : ℕ) → 256 ≤ rest → length buffer ≡ 16 → at ≤ 16 →
+    0 < at → at2 ≡ at - 1 → digits 255 x ≡ digits (239 + at) rest ++ drop at buffer →
+    digits 255 x ≡ digits (239 + at2) (rest / 256) ++ drop at2 (set buffer at2 (rest % 256))
+digit-written x rest buffer at at2 above size small some is_at2 so_far =
+    let d = rest % 256 in
+    let one : at ≡ suc at2 = omega only (is_at2, some) in
+    so_far
+    ∙ ap₂ (λ n m. digits n rest ++ drop m buffer) {x = 239 + at} {y = suc (239 + at2)} (omega only one) one
+    ∙ ap (λ it. it ++ drop (suc at2) buffer) (digits-next (239 + at2) rest above)
+    ∙ append_assoc (digits (239 + at2) (rest / 256)) [ d ] (drop (suc at2) buffer)
+    ∙ ap (λ it. digits (239 + at2) (rest / 256) ++ it)
+      (sym (drop-written buffer at2 d (omega only (one, size, small))))
+
+-- The last one, which is the highest
+pub digit-ends : (x rest : ℕ) (buffer : List ℕ) (at at2 : ℕ) → rest < 256 → length buffer ≡ 16 → at ≤ 16 →
+    0 < at → at2 ≡ at - 1 → digits 255 x ≡ digits (239 + at) rest ++ drop at buffer →
+    drop at2 (set buffer at2 rest) ≡ digits 255 x
+digit-ends x rest buffer at at2 below size small some is_at2 so_far =
+    let one : at ≡ suc at2 = omega only (is_at2, some) in
+    drop-written buffer at2 rest (omega only (one, size, small))
+    ∙ ap (λ m. rest ∷ drop m buffer) (sym one)
+    ∙ sym (so_far ∙ ap (λ it. it ++ drop at buffer) (digits-last (239 + at) rest below))
+
+pub power-next : (n : ℕ) → 2 ^ (8 * suc n) ≡ 2 ^ (8 * n) * 256
+power-next n = ap (λ k. 2 ^ k) {x = 8 * suc n} {y = 8 * n + 8} (omega only) ∙ pow-add 2 (8 * n) 8
+
+-- What is left fits into the places that are left.
+pub fits-next : (rest at at2 : ℕ) → 0 < at → at2 ≡ at - 1 → rest < 2 ^ (8 * at) → rest / 256 < 2 ^ (8 * at2)
+fits-next rest at at2 some is_at2 fits =
+    let one : at ≡ suc at2 = omega only (is_at2, some) in
+    let is : 2 ^ (8 * at) ≡ 2 ^ (8 * at2) * 256 = ap (λ n. 2 ^ (8 * n)) one ∙ power-next at2 in
+    omega only (is, fits)
+
+pub places-left : (rest at : ℕ) → 256 ≤ rest → 0 < at → rest < 2 ^ (8 * at) → 1 < at
+places-left rest (suc zero) above some fits = absurd (omega only (above, fits))
+places-left rest (suc (suc at)) above some fits = omega only
+places-left rest zero above some fits = absurd (omega only some)
+
+-- ---- Whole blocks
+
+-- What comes before doesn't change how many zeros follow, if it is whole blocks.
+pub zeros-after : (w before size : ℕ) → before % w ≡ 0 → fill_zeros w (before + size) ≡ fill_zeros w size
+zeros-after w before size whole =
+    let split : before ≡ w * (before / w) = omega only (div-add-mod before w, whole) in
+    ap (λ n. replicate ((w - n) % w) 0)
+      (ap (λ n. (n + size) % w) split ∙ mul-add-mod_self_left w (before / w) size)
+
+whole-count : (w q m : ℕ) → m < w → (w * q + m + (w - m) % w) % w ≡ 0
+whole-count w q zero some =
+    ap (λ n. (w * q + 0 + n) % w) {x = (w - 0) % w} (ap (λ n. n % w) {y = w} (omega only) ∙ mod_self w)
+    ∙ ap (λ n. n % w) {y = w * q + 0} (omega only) ∙ mul-add-mod_self_left w q 0 ∙ mod-eq_of_lt some
+whole-count w q (suc m) below =
+    let same : (w - suc m) % w ≡ w - suc m = mod-eq_of_lt (omega only below) in
+    ap (λ n. (w * q + suc m + n) % w) same
+    ∙ ap (λ n. n % w) {y = w * suc q + 0} (omega only below)
+    ∙ mul-add-mod_self_left w (suc q) 0 ∙ mod-eq_of_lt (omega only below)
+
+pub whole-bytepad : (x : List ℕ) (w : ℕ) → 0 < w → length (bytepad x w) % w ≡ 0
+whole-bytepad x w some =
+    let z = left_encode w ++ x in
+    let m = length z % w in
+    ap (λ n. n % w)
+      (length-append z (fill_zeros w (length z))
+        ∙ ap₂ (λ a b. a + b) (sym (div-add-mod (length z) w)) (length-replicate ((w - m) % w) 0))
+    ∙ whole-count w (length z / w) m (mod-lt (length z) some)
+
+pub whole-prefix : (c : ℕ) (name custom : List ℕ) → 0 < rate c → length (cshake_prefix c name custom) % rate c ≡ 0
+whole-prefix c [] [] some = mod-eq_of_lt some
+whole-prefix c [] (x ∷ custom) some = whole-bytepad (encode_string [] ++ encode_string (x ∷ custom)) (rate c) some
+whole-prefix c (x ∷ name) custom some =
+    whole-bytepad (encode_string (x ∷ name) ++ encode_string custom) (rate c) some
+
+-- `bytepad` in the pieces that the code appends to a message of whole blocks
+pub bytepad-after : (before x : List ℕ) (w : ℕ) → length before % w ≡ 0 →
+    ((before ++ left_encode w) ++ x) ++ fill_zeros w (length ((before ++ left_encode w) ++ x))
+      ≡ before ++ bytepad x w
+bytepad-after before x w whole =
+    let z = left_encode w ++ x in
+    let joined : (before ++ left_encode w) ++ x ≡ before ++ z = append_assoc before (left_encode w) x in
+    ap (λ it. it ++ fill_zeros w (length it)) joined
+    ∙ ap (λ it. (before ++ z) ++ it)
+      (ap (fill_zeros w) (length-append before z) ∙ zeros-after w (length before) (length z) whole)
+    ∙ append_assoc before z (fill_zeros w (length z))
+
+-- The zeros that the code takes from a buffer. `num` bytes of a block are there.
+pub zeros-taken : (r k num size count : ℕ) → size ≡ r * k + num → num < r → r ≤ 168 →
+    ((num ≡ 0) × (count ≡ 0)) ⊎ ((num ≢ 0) × (count ≡ r - num)) →
+    take count (replicate 168 0) ≡ fill_zeros r size
+zeros-taken r k num size count is_size below small which =
+    let used : size % r ≡ num =
+      ap (λ n. n % r) is_size ∙ mul-add-mod_self_left r k num ∙ mod-eq_of_lt below in
+    let is_count : count ≡ (r - size % r) % r = elim which [
+      | inl (none, zero_is) ↦
+        zero_is ∙ sym (ap (λ n. (r - n) % r) (used ∙ none) ∙ ap (λ n. n % r) {y = r} (omega only) ∙ mod_self r)
+      | inr (some, is) ↦
+        is ∙ sym (ap (λ n. (r - n) % r) used ∙ mod-eq_of_lt (omega only (some, below)))
+    ] in
+    take-replicate count 168 0
+    ∙ ap (λ n. replicate n 0) (omega only (which, below, small) ∙ is_count)
+
+pub some-string : (name custom : List ℕ) → (length name ≢ 0) ⊎ (length custom ≢ 0) →
+    both_empty name custom ≡ false
+some-string [] [] (inl some) = absurd (some refl)
+some-string [] [] (inr some) = absurd (some refl)
+some-string [] (x ∷ custom) _ = refl
+some-string (x ∷ name) custom _ = refl
+
+-- ---- cSHAKE as one use of the sponge
+
+pub cshake-is : (c : ℕ) (message : List ℕ) (n : ℕ) (name custom : List ℕ) →
+    keccak c (cshake_prefix c name custom ++ message) (cshake_suffix name custom) n
+      ≡ cshake c message n name custom
+cshake-is c message n [] [] = refl
+cshake-is c message n [] (x ∷ custom) = refl
+cshake-is c message n (x ∷ name) custom = refl
+
+-- ---- One more string
+
+pub tuple-more : (tuple : List (List ℕ)) (input : List ℕ) →
+    encode_tuple (tuple ++ [ input ]) ≡ encode_tuple tuple ++ encode_string input
+tuple-more [] input = append-nil (encode_string input)
+tuple-more (first ∷ rest) input =
+    ap (λ it. encode_string first ++ it) (tuple-more rest input)
+    ∙ sym (append_assoc (encode_string first) (encode_tuple rest) (encode_string input))

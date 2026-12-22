@@ -1,0 +1,19 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Reading
+pub mod Values
+pub mod Strict
+pub mod Tuples
+pub mod Arrays
+pub mod Parts
+pub mod Signed
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)

@@ -1,0 +1,116 @@
+-- Copyright 2026 The tiny-keccak-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- ParallelHash cuts the message into blocks. These are the steps by which a hasher takes them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tiny_keccak.specs.Fips use block
+from Rattle.tiny_keccak.specs.Internal use Absorbing, CAbsorbing, PAbsorbs, cshake_prefix, cshake_suffix
+from Rattle.tiny_keccak.specs.Sp800_185 use block_count, block_hashes, cshake, left_encode, parallel_name
+from Rattle.tiny_keccak.types use parallel_hash-ParallelHash, state-KeccakState
+from native.List use
+    drop, drop-append_of_le, drop_of_length-le, length, length-append, length-drop, take, take-append_of_le,
+    take_of_length-le
+from native.Nat use div-eq_of_lt, mod-add-mod, mul-add-div
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The hashes of the first `count` blocks don't depend on what follows them.
+pub hashes-prefix : (c b : ℕ) (front back : List ℕ) (count : ℕ) → b * count ≤ length front →
+    block_hashes c b (front ++ back) count ≡ block_hashes c b front count
+hashes-prefix c b front back zero below = refl
+hashes-prefix c b front back (suc i) below =
+    let same : block b (front ++ back) i ≡ block b front i =
+      ap (take b) (drop-append_of_le (b * i) front back (omega only below))
+      ∙ take-append_of_le b (drop (b * i) front) back (omega only (below, length-drop (b * i) front)) in
+    ap₂ (λ it x. it ++ cshake c x (c / 8) [] []) (hashes-prefix c b front back i (omega only below)) same
+
+-- One more hash, of what follows the first `full` blocks
+pub hash-next : (c b : ℕ) (message : List ℕ) (full : ℕ) → length message ≤ b * full + b →
+    block_hashes c b message (suc full)
+      ≡ block_hashes c b message full ++ cshake c (drop (b * full) message) (c / 8) [] []
+hash-next c b message full below =
+    ap (λ x. block_hashes c b message full ++ cshake c x (c / 8) [] [])
+      (take_of_length-le (drop (b * full) message) (omega only (below, length-drop (b * full) message)))
+
+pub counted : (b full used : ℕ) (message : List ℕ) → length message ≡ b * full + used → used < b →
+    0 < used → block_count b message ≡ suc full
+counted b full used message size below some =
+    ap (λ n. n / b) {y = b * suc full + (used - 1)} (omega only (size, some, below))
+    ∙ mul-add-div (omega only below) (suc full) (used - 1)
+    ∙ ap (λ n. suc full + n) (div-eq_of_lt {n = used - 1} {m = b} (omega only (below, some)))
+    ∙ omega only
+
+pub counted-whole : (b full used : ℕ) (message : List ℕ) → length message ≡ b * full + used → 0 < b →
+    used ≡ 0 → block_count b message ≡ full
+counted-whole b full used message size some none =
+    ap (λ n. n / b) {y = b * full + (b - 1)} (omega only (size, some, none))
+    ∙ mul-add-div some full (b - 1)
+    ∙ ap (λ n. full + n) (div-eq_of_lt {n = b - 1} {m = b} (omega only some))
+    ∙ omega only
+
+-- What `put_hash` appended, inside of what cSHAKE takes
+pub appended : (c : ℕ) (custom : List ℕ) (b : ℕ) (hashes hash : List ℕ) (s : state-KeccakState) →
+    Absorbing c (cshake_suffix parallel_name custom)
+      ((cshake_prefix c parallel_name custom ++ (left_encode b ++ hashes)) ++ hash) s →
+    CAbsorbing c parallel_name custom (left_encode b ++ (hashes ++ hash)) s
+appended c custom b hashes hash s =
+    subst (λ it. Absorbing c (cshake_suffix parallel_name custom) it s)
+      (append_assoc (cshake_prefix c parallel_name custom) (left_encode b ++ hashes) hash
+        ∙ ap (λ it. cshake_prefix c parallel_name custom ++ it) (append_assoc (left_encode b) hashes hash))
+
+-- `first` fills the block, which is hashed.
+pub block-taken : {c b : ℕ} {custom message : List ℕ} {h : parallel_hash-ParallelHash} (first : List ℕ)
+    (h2 : parallel_hash-ParallelHash) → (held : PAbsorbs c b custom message h) →
+    h.used + length first ≡ h.block_size → h2.bits ≡ h.bits → h2.block_size ≡ h.block_size → h2.used ≡ 0 →
+    h2.blocks ≡ (h.blocks + 1) % 2 ^ 128 → Absorbing c [ 1, 1, 1, 1 ] [] h2.inner →
+    CAbsorbing c parallel_name custom
+      (left_encode b
+        ++ (block_hashes c b message held.full
+          ++ cshake c (drop (b * held.full) message ++ first) (c / 8) [] [])) h2.state →
+    PAbsorbs c b custom (message ++ first) h2
+block-taken {c} {b} {custom} {message} {h} first h2 held fills is_bits is_size is_used is_blocks inner state =
+    let k = held.full in
+    let all = message ++ first in
+    let size : length all ≡ b * suc k =
+      length-append message first ∙ omega only (held.size, fills, held.is_b) in
+    let part : drop (b * k) all ≡ drop (b * k) message ++ first =
+      drop-append_of_le (b * k) message first (omega only held.size) in
+    let hashes : block_hashes c b all (suc k)
+        ≡ block_hashes c b message k ++ cshake c (drop (b * k) message ++ first) (c / 8) [] [] =
+      hash-next c b all k (omega only size)
+      ∙ ap₂ (λ it x. it ++ cshake c x (c / 8) [] []) (hashes-prefix c b message first k (omega only held.size))
+        part in
+    record {
+      full = suc k;
+      is_c = ap (λ n. 2 * n) is_bits ∙ held.is_c;
+      is_b = is_size ∙ held.is_b;
+      size = omega only (size, is_used);
+      count = is_blocks ∙ ap (λ n. (n + 1) % 2 ^ 128) held.count ∙ mod-add-mod k (2 ^ 128) 1
+        ∙ ap (λ n. n % 2 ^ 128) {y = suc k} (omega only);
+      rest = subst (λ it. Absorbing c [ 1, 1, 1, 1 ] it h2.inner)
+        (sym (drop_of_length-le all (omega only size))) inner;
+      hashes = subst (λ it. CAbsorbing c parallel_name custom (left_encode b ++ it) h2.state) (sym hashes) state;
+    }
+
+-- A piece that doesn't fill the block
+pub rest-taken : {c b : ℕ} {custom message : List ℕ} {h : parallel_hash-ParallelHash} (piece : List ℕ)
+    (h2 : parallel_hash-ParallelHash) → (held : PAbsorbs c b custom message h) →
+    h2.bits ≡ h.bits → h2.block_size ≡ h.block_size → h2.used ≡ h.used + length piece → h2.blocks ≡ h.blocks →
+    Absorbing c [ 1, 1, 1, 1 ] (drop (b * held.full) message ++ piece) h2.inner → h2.state ≡ h.state →
+    PAbsorbs c b custom (message ++ piece) h2
+rest-taken {c} {b} {custom} {message} {h} piece h2 held is_bits is_size is_used is_blocks inner is_state =
+    let k = held.full in
+    record {
+      full = k;
+      is_c = ap (λ n. 2 * n) is_bits ∙ held.is_c;
+      is_b = is_size ∙ held.is_b;
+      size = length-append message piece ∙ omega only (held.size, is_used);
+      count = is_blocks ∙ held.count;
+      rest = subst (λ it. Absorbing c [ 1, 1, 1, 1 ] it h2.inner)
+        (sym (drop-append_of_le (b * k) message piece (omega only held.size))) inner;
+      hashes = subst (λ it. CAbsorbing c parallel_name custom (left_encode b ++ it) h2.state)
+        (sym (hashes-prefix c b message piece k (omega only held.size)))
+        (subst (λ it. CAbsorbing c parallel_name custom (left_encode b ++ block_hashes c b message k) it)
+          (sym is_state) held.hashes);
+    }

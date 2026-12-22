@@ -1,0 +1,106 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The ABI encoding of Solidity, as https://docs.soliditylang.org/en/latest/abi-spec.html gives it. Every value takes
+-- words of 32 bytes. A value of a static type is written in place. A dynamic one, such as `bytes`, `string` or `T[]`,
+-- has in its place the offset of its data, counted from the start of the tuple that it is in, and its data comes after
+-- all the places of that tuple, in their order.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use length, replicate
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A number in one word, the highest byte first
+abbrev pub word : ℕ → List ℕ
+word n = big_endian 32 n
+
+-- The zeros that fill the last word of `len` bytes
+abbrev pub padding : ℕ → ℕ
+padding len = (32 - len % 32) % 32
+
+-- `bytes` and `string`: the length in a word, then the bytes, filled with zeros to a whole word
+abbrev pub packed : List ℕ → List ℕ
+packed bytes = word (length bytes) ++ (bytes ++ replicate (padding (length bytes)) 0)
+
+-- What stands in the place of a value whose data is `body`, if the data starts at `at`
+abbrev pub head_of : Bool → ℕ → List ℕ → List ℕ
+head_of dynamic at body = cond dynamic (word at) body
+
+-- What a value adds after the places of its tuple
+abbrev pub tail_of : Bool → List ℕ → List ℕ
+tail_of dynamic body = cond dynamic body []
+
+-- The bytes of the place of a value whose data is `body`
+abbrev pub headlen : Bool → List ℕ → ℕ
+headlen dynamic body = cond dynamic 32 (length body)
+
+-- The bytes of the places of the items
+abbrev pub places : {A : Type 0} (dynamic : Bool) (encoding : A → List ℕ) → List A → ℕ
+places dynamic encoding [] = 0
+places dynamic encoding (item ∷ items) = headlen dynamic (encoding item) + places dynamic encoding items
+
+-- The places of the items of an array, the first of whose data starts at `at`
+abbrev pub heads : {A : Type 0} (dynamic : Bool) (encoding : A → List ℕ) → ℕ → List A → List ℕ
+heads dynamic encoding at [] = []
+heads dynamic encoding at (item ∷ items) =
+    head_of dynamic at (encoding item) ++ heads dynamic encoding (at + length (tail_of dynamic (encoding item))) items
+
+abbrev pub tails : {A : Type 0} (dynamic : Bool) (encoding : A → List ℕ) → List A → List ℕ
+tails dynamic encoding [] = []
+tails dynamic encoding (item ∷ items) = tail_of dynamic (encoding item) ++ tails dynamic encoding items
+
+-- `T[]`: the count, then a tuple of the items
+abbrev pub array : {A : Type 0} (dynamic : Bool) (encoding : A → List ℕ) → List A → List ℕ
+array dynamic encoding items =
+    word (length items) ++ (heads dynamic encoding (places dynamic encoding items) items ++ tails dynamic encoding items)
+
+-- `(A, B)`: the two places, then the two data. The data of the first starts after both places.
+abbrev pub pair : (da : Bool) (a : List ℕ) (db : Bool) (b : List ℕ) → List ℕ
+pair da a db b =
+    (head_of da (headlen da a + headlen db b) a ++ head_of db (headlen da a + headlen db b + length (tail_of da a)) b)
+    ++ (tail_of da a ++ tail_of db b)
+
+-- A value alone, as `abi_encode` writes it: a tuple of one
+abbrev pub single : Bool → List ℕ → List ℕ
+single dynamic body = cond dynamic (word 32 ++ body) body
+
+-- `bool`
+abbrev pub boolean : Bool → List ℕ
+boolean b = word (cond b 1 0)
+
+-- ---- Tuples of any length. A part is whether the type of an item is dynamic, and the item's data.
+
+abbrev pub places_of : List (Bool × List ℕ) → ℕ
+places_of [] = 0
+places_of (p ∷ ps) = headlen p.0 p.1 + places_of ps
+
+-- The places of the parts, the data of the first dynamic one starting at `at`
+abbrev pub heads_of : ℕ → List (Bool × List ℕ) → List ℕ
+heads_of at [] = []
+heads_of at (p ∷ ps) = head_of p.0 at p.1 ++ heads_of (at + length (tail_of p.0 p.1)) ps
+
+abbrev pub tails_of : List (Bool × List ℕ) → List ℕ
+tails_of [] = []
+tails_of (p ∷ ps) = tail_of p.0 p.1 ++ tails_of ps
+
+-- A tuple: the places of its items, then the data of the dynamic ones
+abbrev pub tuple : List (Bool × List ℕ) → List ℕ
+tuple parts = heads_of (places_of parts) parts ++ tails_of parts
+
+-- The parameters of a function: a tuple's items with no offset in front, and any other value as one parameter
+abbrev pub params : Bool → Bool → List ℕ → List ℕ
+params tuple dynamic body = cond tuple body (single dynamic body)
+
+-- A signed number as its word: itself if it isn't negative, and 2^256 less its size if it is. This is the number
+-- modulo 2^256, in two's complement.
+abbrev pub twos : ℤ → ℕ
+twos (pos n) = n
+twos (negsuc n) = 2 ^ 256 - suc n
+
+-- A signed number of `bits` bits: from -2^(bits-1) to 2^(bits-1) - 1
+abbrev pub in_bits : ℕ → ℤ → Type 0
+in_bits bits (pos n) = n < 2 ^ (bits - 1)
+in_bits bits (negsuc n) = suc n ≤ 2 ^ (bits - 1)

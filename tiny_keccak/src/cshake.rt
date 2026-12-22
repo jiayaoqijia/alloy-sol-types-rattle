@@ -1,0 +1,74 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The `cSHAKE` extendable-output functions of NIST SP 800-185.
+
+use crate::state::KeccakState;
+use crate::traits::{Hasher, Xof};
+
+/// A message that cSHAKE is taking, or its output. The padding starts with the byte 0x04.
+#[derive(Clone, Copy)]
+pub struct CShake {
+    pub(crate) state: KeccakState,
+}
+
+impl CShake {
+    /// cSHAKE128 with a function name and a customization string. Without both it is SHAKE128.
+    pub fn v128(name: &[u8], custom_string: &[u8]) -> CShake
+        ensures { specs.CAbsorbing 256 name.now custom_string.now [] result.state }
+    {
+        CShake::new(name, custom_string, 128)
+    }
+
+    /// cSHAKE256
+    pub fn v256(name: &[u8], custom_string: &[u8]) -> CShake
+        ensures { specs.CAbsorbing 512 name.now custom_string.now [] result.state }
+    {
+        CShake::new(name, custom_string, 256)
+    }
+
+    pub(crate) fn new(name: &[u8], custom_string: &[u8], bits: usize) -> CShake
+        requires { (128 ≤ bits) × (bits ≤ 512) × (bits % 32 ≡ 0) }
+        ensures { specs.CAbsorbing (2 * bits) name.now custom_string.now [] result.state }
+    {
+        if name.len() == 0 && custom_string.len() == 0 {
+            return CShake { state: KeccakState::new(0x1f, bits) };
+        }
+        let mut state = KeccakState::new(0x04, bits);
+        state.left_encode((200 - bits / 4) as u128);
+        state.encode_string(name);
+        state.encode_string(custom_string);
+        state.fill_block();
+        CShake { state }
+    }
+}
+
+impl Hasher for CShake {
+    /// The capacity in bits, the function name, and the customization string
+    ghost Variant = { ℕ × List ℕ × List ℕ };
+    ghost Message = { List ℕ };
+    ghost append = { λ message input. message ++ input };
+    ghost Absorbing = { λ v message hasher. specs.CAbsorbing v.0 v.1 v.2 message hasher.state };
+    ghost Squeezing = { λ v message given hasher. specs.CSqueezing v.0 v.1 v.2 message given hasher.state };
+    ghost output_of = { λ v message n. specs.cshake v.0 message n v.1 v.2 };
+
+    fn update(&mut self, input: &[u8]) {
+        self.state.update(input);
+    }
+
+    fn finalize(self, output: &mut [u8]) {
+        self.state.finalize(output);
+    }
+}
+
+impl Xof for CShake {
+    ghost Variant = { ℕ × List ℕ × List ℕ };
+    ghost Message = { List ℕ };
+    ghost Ready = { λ v message hasher. specs.CAbsorbing v.0 v.1 v.2 message hasher.state };
+    ghost Gave = { λ v message given hasher. specs.CSqueezing v.0 v.1 v.2 message given hasher.state };
+    ghost stream_of = { λ v message n. specs.cshake v.0 message n v.1 v.2 };
+
+    fn squeeze(&mut self, output: &mut [u8]) {
+        self.state.squeeze(output);
+    }
+}

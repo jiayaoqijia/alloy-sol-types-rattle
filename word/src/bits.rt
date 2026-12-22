@@ -1,0 +1,58 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! How long a number is
+
+use crate::U256;
+
+impl U256 {
+    /// The number, if it is below 2^64
+    #[inline]
+    pub fn to_u64(&self) -> Option<u64>
+        ensures { result ≡ cond (ltb self.now (2 ^ 64)) (Some self.now) None }
+    {
+        if self.w1 | self.w2 | self.w3 == 0 { Some(self.w0) } else { None }
+    }
+
+    /// The number, if it is below 2^128
+    #[inline]
+    pub fn to_u128(&self) -> Option<u128>
+        ensures { result ≡ cond (ltb self.now (2 ^ 128)) (Some self.now) None }
+    {
+        if self.w2 | self.w3 == 0 { Some((self.w1 as u128) * 18446744073709551616 + self.w0 as u128) } else { None }
+    }
+
+    /// The number less 2^256 - 2^128, if its highest 128 bits are all ones: a negative number of 128 bits in two's
+    /// complement
+    #[inline]
+    pub fn high_ones(&self) -> Option<u128>
+        ensures { result ≡ cond (leb (2 ^ 256 - 2 ^ 128) self.now) (Some (self.now - (2 ^ 256 - 2 ^ 128))) None }
+    {
+        if self.w2 & self.w3 == 18446744073709551615 { Some((self.w1 as u128) * 18446744073709551616 + self.w0 as u128) } else { None }
+    }
+
+    /// How many bits it takes to write the number
+    pub fn bit_length(&self) -> u32
+        ensures { result ≡ specs.bit_length self.now }
+        ensures small { result ≤ 256 }
+    {
+        if self.w3 != 0 {
+            return 256 - self.w3.leading_zeros();
+        }
+        if self.w2 != 0 {
+            return 192 - self.w2.leading_zeros();
+        }
+        if self.w1 != 0 {
+            return 128 - self.w1.leading_zeros();
+        }
+        64 - self.w0.leading_zeros()
+    }
+
+    /// How many bytes it takes to write the number
+    pub fn byte_length(&self) -> u32
+        ensures { result ≡ specs.byte_length self.now }
+        ensures small { result ≤ 32 }
+    {
+        (self.bit_length() + 7) / 8
+    }
+}

@@ -1,0 +1,234 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Calls of a contract's functions, and its errors: four bytes that name them, then their parameters.
+
+use crate::{Error, SolValue};
+use tiny_keccak::keccak256;
+
+ghost { from Rattle.tiny_keccak.specs use keccak256 as keccak256_of };
+ghost { from native.List use take };
+
+/// The first four bytes of the Keccak-256 hash of `signature`
+#[inline]
+fn selector_of(signature: &str) -> [u8; 4]
+    ensures { result ≡ take 4 (keccak256_of signature.now) }
+{
+    let hash = keccak256(signature.as_bytes());
+    [hash[0], hash[1], hash[2], hash[3]]
+}
+
+/// The four bytes, then the parameters
+fn encode_selected<P: SolValue>(selector: [u8; 4], params: &P) -> Vec<u8>
+    ensures { result ≡ selector ++ specs.params P-SolValue.tuple P-SolValue.dynamic (P-SolValue.encoding params.now) }
+{
+    let body = params.abi_encode_params();
+    let mut out = Vec::new();
+    out.extend_from_slice(&selector);
+    out.extend_from_slice(&body);
+    out
+}
+
+/// The parameters after the four bytes, read strictly
+fn decode_selected<P: SolValue>(selector: [u8; 4], data: &[u8]) -> Result<P, Error>
+    ensures found {
+        (it : _) → result ≡ Ok it →
+        P-SolValue.fits it × (data.now ≡ selector ++ specs.params P-SolValue.tuple P-SolValue.dynamic (P-SolValue.encoding it))
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) → P-SolValue.fits other →
+        data.now ≡ selector ++ specs.params P-SolValue.tuple P-SolValue.dynamic (P-SolValue.encoding other) → it ≡ other
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (it : _) → P-SolValue.fits it →
+        data.now ≢ selector ++ specs.params P-SolValue.tuple P-SolValue.dynamic (P-SolValue.encoding it)
+    }
+{
+    if data.len() < 4 {
+        return Err(Error::Overrun);
+    }
+    let (head, rest) = data.split_at(4);
+    if head[0] != selector[0] || head[1] != selector[1] || head[2] != selector[2] || head[3] != selector[3] {
+        return Err(Error::TypeCheckFail);
+    }
+    P::abi_decode_params_strict(rest)
+}
+
+/// A function of a contract, by its signature and the tuple of its parameters. The crate's `sol!` writes these
+/// from Solidity; here they are written by hand.
+pub trait SolCall {
+    /// The tuple of the parameters
+    type Params: SolValue;
+
+    /// The signature, as `transfer(address,uint256)`
+    const SIGNATURE: &'static str;
+
+    /// The first four bytes of the Keccak-256 hash of the signature
+    final fn selector() -> [u8; 4]
+        ensures { result ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now) }
+    {
+        selector_of(Self::SIGNATURE)
+    }
+
+    /// The call's data: the selector, then the parameters as `abi_encode_params` writes them. This is the
+    /// crate's `abi_encode`, which takes the call instead of its parameters.
+    final fn abi_encode_call(params: &Self::Params) -> Vec<u8>
+        ensures {
+            result ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding params.now)
+        }
+    {
+        encode_selected(Self::selector(), params)
+    }
+
+    /// The parameters of a call's data, read strictly. This is the crate's `abi_decode_with_config` with
+    /// `strict(true)`, which gives the call instead of its parameters.
+    final fn abi_decode_call_strict(data: &[u8]) -> Result<Self::Params, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-Params-SolValue.fits it
+            × (data.now ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+                ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding it))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-Params-SolValue.fits other →
+            data.now ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding other)
+            → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-Params-SolValue.fits it →
+            data.now ≢ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding it)
+        }
+    {
+        decode_selected::<Self::Params>(Self::selector(), data)
+    }
+
+    /// `abi_encode_call` with the selector given, so that a caller computes it once with `selector()`
+    final fn abi_encode_call_with(selector: &[u8; 4], params: &Self::Params) -> Vec<u8>
+        requires { selector.now ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now) }
+        ensures {
+            result ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding params.now)
+        }
+    {
+        encode_selected(*selector, params)
+    }
+
+    /// `abi_decode_call_strict` with the selector given, so that a caller computes it once with `selector()`
+    final fn abi_decode_call_strict_with(selector: &[u8; 4], data: &[u8]) -> Result<Self::Params, Error>
+        requires { selector.now ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now) }
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-Params-SolValue.fits it
+            × (data.now ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+                ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding it))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-Params-SolValue.fits other →
+            data.now ≡ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding other)
+            → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-Params-SolValue.fits it →
+            data.now ≢ take 4 (keccak256_of Self-SolCall.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding it)
+        }
+    {
+        decode_selected::<Self::Params>(*selector, data)
+    }
+}
+
+/// A custom error of a contract, which a call reverts with, by its signature and the tuple of its parameters.
+/// Its data has the same form as a call's.
+pub trait SolError {
+    /// The tuple of the parameters
+    type Params: SolValue;
+
+    /// The signature, as `InsufficientBalance(uint256,uint256)`
+    const SIGNATURE: &'static str;
+
+    /// The first four bytes of the Keccak-256 hash of the signature
+    final fn selector() -> [u8; 4]
+        ensures { result ≡ take 4 (keccak256_of Self-SolError.SIGNATURE.now) }
+    {
+        selector_of(Self::SIGNATURE)
+    }
+
+    /// The error's data: the selector, then the parameters as `abi_encode_params` writes them. This is the
+    /// crate's `abi_encode`, which takes the error instead of its parameters.
+    final fn abi_encode_error(params: &Self::Params) -> Vec<u8>
+        ensures {
+            result ≡ take 4 (keccak256_of Self-SolError.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding params.now)
+        }
+    {
+        encode_selected(Self::selector(), params)
+    }
+
+    /// The parameters of an error's data, read strictly. This is the crate's `abi_decode_with_config` with
+    /// `strict(true)`, which gives the error instead of its parameters.
+    final fn abi_decode_error_strict(data: &[u8]) -> Result<Self::Params, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-Params-SolValue.fits it
+            × (data.now ≡ take 4 (keccak256_of Self-SolError.SIGNATURE.now)
+                ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding it))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-Params-SolValue.fits other →
+            data.now ≡ take 4 (keccak256_of Self-SolError.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding other)
+            → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-Params-SolValue.fits it →
+            data.now ≢ take 4 (keccak256_of Self-SolError.SIGNATURE.now)
+              ++ specs.params Self-Params-SolValue.tuple Self-Params-SolValue.dynamic (Self-Params-SolValue.encoding it)
+        }
+    {
+        decode_selected::<Self::Params>(Self::selector(), data)
+    }
+}
+
+/// The return values of a call, for a function that has some. They are written as parameters are, without a selector:
+/// this is the crate's `abi_encode_returns` and its strict `abi_decode_returns`.
+pub trait SolReturns: SolCall {
+    /// The type of the return values: a tuple, or one value
+    type Returns: SolValue;
+
+    /// The data of the return values
+    final fn abi_encode_returns(returns: &Self::Returns) -> Vec<u8>
+        ensures {
+            result ≡ specs.params Self-Returns-SolValue.tuple Self-Returns-SolValue.dynamic
+              (Self-Returns-SolValue.encoding returns.now)
+        }
+    {
+        returns.abi_encode_params()
+    }
+
+    /// The return values in `data`, read strictly
+    final fn abi_decode_returns_strict(data: &[u8]) -> Result<Self::Returns, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-Returns-SolValue.fits it
+            × (data.now ≡ specs.params Self-Returns-SolValue.tuple Self-Returns-SolValue.dynamic
+                (Self-Returns-SolValue.encoding it))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-Returns-SolValue.fits other →
+            data.now ≡ specs.params Self-Returns-SolValue.tuple Self-Returns-SolValue.dynamic
+              (Self-Returns-SolValue.encoding other)
+            → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-Returns-SolValue.fits it →
+            data.now ≢ specs.params Self-Returns-SolValue.tuple Self-Returns-SolValue.dynamic
+              (Self-Returns-SolValue.encoding it)
+        }
+    {
+        Self::Returns::abi_decode_params_strict(data)
+    }
+}

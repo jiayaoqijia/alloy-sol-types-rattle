@@ -1,0 +1,703 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be written and read, and how
+
+use crate::error::Error;
+use crate::reading::{take_bytes, take_word, take_zeros};
+use word::U256;
+
+ghost { from Rattle.alloy_sol_types.specs use All, AreBytes, Countable, None_fits, Only, Reads, head_of, tail_of };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+ghost { from native.List use length, replicate };
+
+/// A Rust type with a Solidity type, as in the crate's `SolValue`. The crate keeps the Solidity type apart, in
+/// `SolType`; here each Rust type has one.
+pub trait SolValue: Drop {
+    /// The data of a value: for a static type all of it, for a dynamic one what comes after the places
+    ghost encoding: { Self → List ℕ };
+    /// Which values the type has
+    ghost fits: { Self → Type 0 };
+    /// Whether the type is dynamic, so that its place holds an offset
+    ghost dynamic: { Bool };
+    /// The bytes of its place
+    ghost size: { ℕ };
+    /// Whether the type is a tuple
+    ghost tuple: { Bool };
+
+    /// Whether the type is dynamic
+    fn is_dynamic() -> bool
+        ensures { result ≡ Self-SolValue.dynamic };
+
+    /// Whether the type is a tuple, whose values `abi_encode_params` writes as a list of parameters
+    fn is_tuple() -> bool
+        ensures { result ≡ Self-SolValue.tuple };
+
+    /// The bytes of its place, unless they are 2^63 or more
+    fn head_size() -> Option<usize>
+        ensures known { (n : _) → result ≡ Some n → (n ≡ Self-SolValue.size) × (n < 2 ^ 63) }
+        ensures large { result ≡ None → 2 ^ 63 ≤ Self-SolValue.size }
+        ensures wide { 32 ≤ Self-SolValue.size }
+        ensures one { Self-SolValue.dynamic ≡ true → Self-SolValue.size ≡ 32 }
+        ensures fixed {
+            Self-SolValue.dynamic ≡ false → (it : _) → Self-SolValue.fits it →
+            length (Self-SolValue.encoding it) ≡ Self-SolValue.size
+        };
+
+    /// Writes the data of the value after what is in `out`.
+    fn encode_body(&self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ Self-SolValue.encoding self.now };
+
+    /// Reads the data of a value from the front of `input`, and moves `input` past it. Only the strict encoding is
+    /// read. After an error, where `input` points is unspecified.
+    fn decode_body(input: &mut &[u8]) -> Result<Self, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it → Reads Self-SolValue.encoding Self-SolValue.fits input.old.now it input.new.now
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → Only Self-SolValue.encoding Self-SolValue.fits input.old.now it input.new.now
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → None_fits Self-SolValue.encoding Self-SolValue.fits input.old.now
+        };
+
+    /// The ABI encoding of the value, as a tuple of one
+    final fn abi_encode(&self) -> Vec<u8>
+        ensures { result ≡ specs.single Self-SolValue.dynamic (Self-SolValue.encoding self.now) }
+    {
+        let mut out: Vec<u8> = Vec::new();
+        if Self::is_dynamic() {
+            put_word(&mut out, 32);
+        }
+        self.encode_body(&mut out);
+        out
+    }
+
+    /// The value whose ABI encoding, as a tuple of one, is exactly `data`. This is the crate's
+    /// `abi_decode_with_config(data, AbiDecoderConfig::new().strict(true))`.
+    final fn abi_decode_strict(data: &[u8]) -> Result<Self, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-SolValue.fits it × (data.now ≡ specs.single Self-SolValue.dynamic (Self-SolValue.encoding it))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-SolValue.fits other →
+            data.now ≡ specs.single Self-SolValue.dynamic (Self-SolValue.encoding other) → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-SolValue.fits it →
+            data.now ≢ specs.single Self-SolValue.dynamic (Self-SolValue.encoding it)
+        }
+    {
+        let mut input = data;
+        if Self::is_dynamic() {
+            match take_word(&mut input) {
+                Some(offset) => {
+                    if !offset.is(&U256::from_u64(32)) {
+                        return Err(Error::ReserMismatch);
+                    }
+                }
+                None => return Err(Error::Overrun),
+            }
+        }
+        let value = Self::decode_body(&mut input)?;
+        if input.len() != 0 {
+            return Err(Error::BufferNotEmpty);
+        }
+        Ok(value)
+    }
+
+    /// The ABI encoding of a tuple as the parameters of a function: its items, with no offset in front. Of any other value,
+    /// its encoding as `abi_encode` writes it, as in the crate.
+    final fn abi_encode_params(&self) -> Vec<u8>
+        ensures {
+            result ≡ cond Self-SolValue.tuple (Self-SolValue.encoding self.now)
+              (specs.single Self-SolValue.dynamic (Self-SolValue.encoding self.now))
+        }
+    {
+        if Self::is_tuple() {
+            let mut out: Vec<u8> = Vec::new();
+            self.encode_body(&mut out);
+            out
+        } else {
+            self.abi_encode()
+        }
+    }
+
+    /// The value whose encoding as parameters is exactly `data`, read strictly. This is the crate's
+    /// `abi_decode_params_with_config(data, AbiDecoderConfig::new().strict(true))`.
+    final fn abi_decode_params_strict(data: &[u8]) -> Result<Self, Error>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-SolValue.fits it
+            × (data.now ≡ cond Self-SolValue.tuple (Self-SolValue.encoding it)
+                (specs.single Self-SolValue.dynamic (Self-SolValue.encoding it)))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) → Self-SolValue.fits other →
+            data.now ≡ cond Self-SolValue.tuple (Self-SolValue.encoding other)
+              (specs.single Self-SolValue.dynamic (Self-SolValue.encoding other)) → it ≡ other
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (it : _) → Self-SolValue.fits it →
+            data.now ≢ cond Self-SolValue.tuple (Self-SolValue.encoding it)
+              (specs.single Self-SolValue.dynamic (Self-SolValue.encoding it))
+        }
+    {
+        if !Self::is_tuple() {
+            return Self::abi_decode_strict(data);
+        }
+        let mut input = data;
+        let value = Self::decode_body(&mut input)?;
+        if input.len() != 0 {
+            return Err(Error::BufferNotEmpty);
+        }
+        Ok(value)
+    }
+}
+
+/// Writes a number below 2^128 as a word.
+pub(crate) fn put_word(out: &mut Vec<u8>, n: u128)
+    ensures { out.new ≡ out.old ++ specs.word n }
+{
+    let high = (n / 18446744073709551616) as u64;
+    let low = (n % 18446744073709551616) as u64;
+    let word = U256::new(low, high, 0, 0);
+    out.extend_from_slice(&word.to_be_bytes());
+}
+
+/// Writes `count` zeros.
+pub(crate) fn put_zeros(out: &mut Vec<u8>, count: usize)
+    ensures { out.new ≡ out.old ++ replicate count 0 }
+{
+    let mut i = 0;
+    while i < count {
+        out.push(0);
+        i += 1;
+    }
+}
+
+/// Reads one item of a tuple or an array: from its place if its type is static, and else from the data at the offset
+/// in its place, which has to be `at`, where the data so far ends.
+pub(crate) fn item<T: SolValue>(heads: &mut &[u8], tails: &mut &[u8], at: &mut usize) -> Result<T, Error>
+    requires { at.old < 2 ^ 63 }
+    ensures found {
+        (it : _) → result ≡ Ok it →
+        T-SolValue.fits it
+        × (heads.old.now ≡ head_of T-SolValue.dynamic at.old (T-SolValue.encoding it) ++ heads.new.now)
+        × (tails.old.now ≡ tail_of T-SolValue.dynamic (T-SolValue.encoding it) ++ tails.new.now)
+        × (at.new ≡ at.old + length (tail_of T-SolValue.dynamic (T-SolValue.encoding it)))
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (hr tr : List ℕ) → T-SolValue.fits other →
+        heads.old.now ≡ head_of T-SolValue.dynamic at.old (T-SolValue.encoding other) ++ hr →
+        tails.old.now ≡ tail_of T-SolValue.dynamic (T-SolValue.encoding other) ++ tr →
+        (it ≡ other) × (heads.new.now ≡ hr) × (tails.new.now ≡ tr)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (other : _) (hr tr : List ℕ) → T-SolValue.fits other →
+        heads.old.now ≡ head_of T-SolValue.dynamic at.old (T-SolValue.encoding other) ++ hr →
+        tails.old.now ≢ tail_of T-SolValue.dynamic (T-SolValue.encoding other) ++ tr
+    }
+{
+    if T::is_dynamic() {
+        let offset = match take_word(heads) {
+            Some(offset) => offset,
+            None => return Err(Error::Overrun),
+        };
+        if !offset.is(&U256::from_u64(*at as u64)) {
+            return Err(Error::ReserMismatch);
+        }
+        let before = tails.len();
+        let value = T::decode_body(tails)?;
+        let after = tails.len();
+        *at += before - after;
+        Ok(value)
+    } else {
+        T::decode_body(heads)
+    }
+}
+
+impl SolValue for bool {
+    ghost encoding = { specs.boolean };
+    ghost fits = { λ _. ⊤ };
+    ghost dynamic = { false };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        false
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        put_word(out, if *self { 1 } else { 0 });
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<bool, Error> {
+        let n = match take_word(input) {
+            Some(n) => n,
+            None => return Err(Error::Overrun),
+        };
+        match n.to_u64() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err(Error::TypeCheckFail),
+        }
+    }
+}
+
+macro_rules! unsigned {
+    ($($type:ident $bits:literal)*) => { $(
+        /// `uintN`
+        impl SolValue for $type {
+            ghost encoding = { specs.word };
+            ghost fits = { λ it. it < 2 ^ $bits };
+            ghost dynamic = { false };
+            ghost size = { 32 };
+            ghost tuple = { false };
+
+            fn is_dynamic() -> bool {
+                false
+            }
+
+            #[inline]
+            fn is_tuple() -> bool {
+                false
+            }
+
+            fn head_size() -> Option<usize> {
+                Some(32)
+            }
+
+            fn encode_body(&self, out: &mut Vec<u8>) {
+                put_word(out, *self as u128);
+            }
+
+            fn decode_body(input: &mut &[u8]) -> Result<$type, Error> {
+                let n = match take_word(input) {
+                    Some(n) => n,
+                    None => return Err(Error::Overrun),
+                };
+                match n.to_u128() {
+                    Some(v) => {
+                        if v <= $type::MAX as u128 {
+                            Ok(v as $type)
+                        } else {
+                            Err(Error::TypeCheckFail)
+                        }
+                    }
+                    None => Err(Error::TypeCheckFail),
+                }
+            }
+        }
+    )* };
+}
+
+unsigned! { u16 16 u32 32 u64 64 u128 128 }
+
+/// `uint256`
+impl SolValue for U256 {
+    ghost encoding = { specs.word };
+    ghost fits = { λ it. it < 2 ^ 256 };
+    ghost dynamic = { false };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        false
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_be_bytes());
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<U256, Error> {
+        match take_word(input) {
+            Some(n) => Ok(n),
+            None => Err(Error::Overrun),
+        }
+    }
+}
+
+/// `address`: 20 bytes, after 12 zeros
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub struct Address(pub [u8; 20]);
+
+impl SolValue for Address {
+    ghost encoding = { λ it. replicate 12 0 ++ it.field-0 };
+    ghost fits = { λ it. AreBytes it.field-0 × (length it.field-0 ≡ 20) };
+    ghost dynamic = { false };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        false
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&[0; 12]);
+        out.extend_from_slice(&self.0);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<Address, Error> {
+        if input.len() < 32 {
+            return Err(Error::Overrun);
+        }
+        if !take_zeros(input, 12) {
+            return Err(Error::TypeCheckFail);
+        }
+        let bytes = match take_bytes(input, 20) {
+            Some(bytes) => bytes,
+            None => return Err(Error::Overrun),
+        };
+        let mut whole = [0; 20];
+        whole.copy_from_slice(bytes);
+        Ok(Address(whole))
+    }
+}
+
+/// `bytes32`
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub struct B256(pub [u8; 32]);
+
+impl SolValue for B256 {
+    ghost encoding = { λ it. it.field-0 };
+    ghost fits = { λ it. AreBytes it.field-0 × (length it.field-0 ≡ 32) };
+    ghost dynamic = { false };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        false
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.0);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<B256, Error> {
+        let bytes = match take_bytes(input, 32) {
+            Some(bytes) => bytes,
+            None => return Err(Error::Overrun),
+        };
+        let mut whole = [0; 32];
+        whole.copy_from_slice(bytes);
+        Ok(B256(whole))
+    }
+}
+
+/// Reads the length, the bytes and their padding of `bytes` or `string`.
+fn take_packed<'a>(input: &mut &'a [u8]) -> Result<&'a [u8], Error>
+    ensures found {
+        (it : _) → result ≡ Ok it → (input.old.now ≡ specs.packed it.now ++ input.new.now) × (length it.now < 2 ^ 64)
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (bytes rest : List ℕ) → length bytes < 2 ^ 64 →
+        input.old.now ≡ specs.packed bytes ++ rest → (it.now ≡ bytes) × (input.new.now ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (bytes rest : List ℕ) → length bytes < 2 ^ 64 →
+        input.old.now ≢ specs.packed bytes ++ rest
+    }
+{
+    let n = match take_word(input) {
+        Some(n) => n,
+        None => return Err(Error::Overrun),
+    };
+    let len = match n.to_u64() {
+        Some(len) => len as usize,
+        None => return Err(Error::Overrun),
+    };
+    let bytes = match take_bytes(input, len) {
+        Some(bytes) => bytes,
+        None => return Err(Error::Overrun),
+    };
+    if !take_zeros(input, (32 - len % 32) % 32) {
+        return Err(Error::ReserMismatch);
+    }
+    Ok(bytes)
+}
+
+/// `bytes`
+#[derive(Clone, Debug, Eq, PartialEq, Drop)]
+pub struct Bytes(pub Vec<u8>);
+
+impl SolValue for Bytes {
+    ghost encoding = { λ it. specs.packed it.field-0 };
+    ghost fits = { λ it. AreBytes it.field-0 × Countable it.field-0 };
+    ghost dynamic = { true };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        true
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let len = self.0.len();
+        put_word(out, len as u128);
+        out.extend_from_slice(self.0.as_slice());
+        put_zeros(out, (32 - len % 32) % 32);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<Bytes, Error> {
+        let bytes = take_packed(input)?;
+        Ok(Bytes(bytes.to_vec()))
+    }
+}
+
+/// `string`
+impl SolValue for String {
+    ghost encoding = { specs.packed };
+    ghost fits = { λ it. IsUtf8 it × Countable it };
+    ghost dynamic = { true };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        true
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let bytes = self.as_bytes();
+        let len = bytes.len();
+        put_word(out, len as u128);
+        out.extend_from_slice(bytes);
+        put_zeros(out, (32 - len % 32) % 32);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<String, Error> {
+        let bytes = take_packed(input)?;
+        match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => Ok(text),
+            Err(_) => Err(Error::TypeCheckFail),
+        }
+    }
+}
+
+/// `(A, B)`: a tuple of two
+impl<A: SolValue, B: SolValue> SolValue for (A, B) {
+    ghost encoding = {
+        λ it. specs.pair A-SolValue.dynamic (A-SolValue.encoding it.0) B-SolValue.dynamic (B-SolValue.encoding it.1)
+    };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic || B-SolValue.dynamic) 32 (A-SolValue.size + B-SolValue.size) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        if A::is_dynamic() || B::is_dynamic() {
+            return Some(32);
+        }
+        let sa = A::head_size();
+        let sb = B::head_size();
+        match sa {
+            Some(x) => match sb {
+                Some(y) => {
+                    if x + y >= 9223372036854775808 {
+                        None
+                    } else {
+                        Some(x + y)
+                    }
+                }
+                None => None,
+            },
+            None => None,
+        }
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let mut a: Vec<u8> = Vec::new();
+        self.0.encode_body(&mut a);
+        let mut b: Vec<u8> = Vec::new();
+        self.1.encode_body(&mut b);
+        let da = A::is_dynamic();
+        let db = B::is_dynamic();
+        let la = if da { 32 } else { a.len() };
+        let lb = if db { 32 } else { b.len() };
+        if da {
+            put_word(out, (la + lb) as u128);
+        } else {
+            out.extend_from_slice(a.as_slice());
+        }
+        if db {
+            let ta = if da { a.len() } else { 0 };
+            put_word(out, (la + lb + ta) as u128);
+        } else {
+            out.extend_from_slice(b.as_slice());
+        }
+        if da {
+            out.extend_from_slice(a.as_slice());
+        }
+        if db {
+            out.extend_from_slice(b.as_slice());
+        }
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B), Error> {
+        let sa = match A::head_size() {
+            Some(n) => n,
+            None => return Err(Error::Overrun),
+        };
+        let sb = match B::head_size() {
+            Some(n) => n,
+            None => return Err(Error::Overrun),
+        };
+        let data = *input;
+        let total = sa + sb;
+        if data.len() < total {
+            return Err(Error::Overrun);
+        }
+        let (front, back) = data.split_at(total);
+        let mut heads = front;
+        let mut tails = back;
+        let mut at = total;
+        let a = item::<A>(&mut heads, &mut tails, &mut at)?;
+        let b = item::<B>(&mut heads, &mut tails, &mut at)?;
+        *input = tails;
+        Ok((a, b))
+    }
+}
+
+/// `T[]`: the count, then the items as a tuple
+impl<T: SolValue> SolValue for Vec<T> {
+    ghost encoding = { λ items. specs.array T-SolValue.dynamic T-SolValue.encoding items };
+    ghost fits = { λ items. All T-SolValue.fits items × Countable items };
+    ghost dynamic = { true };
+    ghost size = { 32 };
+    ghost tuple = { false };
+
+    fn is_dynamic() -> bool {
+        true
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        false
+    }
+
+    fn head_size() -> Option<usize> {
+        Some(32)
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let count = self.len();
+        put_word(out, count as u128);
+        let dynamic = T::is_dynamic();
+        let start = 32 * (count as u128);
+        let mut bodies: Vec<u8> = Vec::new();
+        let mut i = 0;
+        while i < count {
+            let value = &self[i];
+            if dynamic {
+                put_word(out, start + bodies.len() as u128);
+                value.encode_body(&mut bodies);
+            } else {
+                value.encode_body(out);
+            }
+            i += 1;
+        }
+        out.extend_from_slice(bodies.as_slice());
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<Vec<T>, Error> {
+        let n = match take_word(input) {
+            Some(n) => n,
+            None => return Err(Error::Overrun),
+        };
+        let count = match n.to_u64() {
+            Some(count) => count as usize,
+            None => return Err(Error::Overrun),
+        };
+        let size = match T::head_size() {
+            Some(size) => size,
+            None => {
+                if count == 0 {
+                    return Ok(Vec::new());
+                }
+                return Err(Error::Overrun);
+            }
+        };
+        let data = *input;
+        if data.len() / size < count {
+            return Err(Error::Overrun);
+        }
+        let total = count * size;
+        let (front, back) = data.split_at(total);
+        let mut heads = front;
+        let mut tails = back;
+        let mut at = total;
+        let mut values: Vec<T> = Vec::new();
+        let mut i = 0;
+        while i < count {
+            let value = item::<T>(&mut heads, &mut tails, &mut at)?;
+            values.push(value);
+            i += 1;
+        }
+        *input = tails;
+        Ok(values)
+    }
+}

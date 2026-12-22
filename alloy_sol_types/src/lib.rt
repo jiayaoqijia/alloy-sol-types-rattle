@@ -1,0 +1,25 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The ABI encoding of Solidity, with the interface of the Rust crate `alloy-sol-types`
+//!
+//! `specs/Encoding.antt` defines the bytes of each type. A written value is exactly its encoding, a value read
+//! strictly is the one whose encoding the input is, no other value has that encoding, and an input that is refused is
+//! the encoding of no value. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod error;
+mod reading;
+mod call;
+mod signed;
+mod tuples;
+mod value;
+
+pub use error::Error;
+pub use call::{SolCall, SolError, SolReturns};
+pub use signed::I256;
+pub use tuples::Parts;
+pub use value::{Address, B256, Bytes, SolValue};
+pub use word::U256;

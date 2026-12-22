@@ -1,0 +1,109 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writes the arguments of calls in the ABI encoding and reads them back strictly. `there_and_back` and
+//! `transfer_back` are proved: a list of numbers, or a transfer, that is written and read comes back as it was.
+
+#![targets("x86_64-linux")]
+
+use alloy_sol_types::{Address, Error, I256, SolCall, SolReturns, SolValue, U256};
+
+/// `transfer(address,uint256)` of ERC-20, declared by hand. The crate's `sol!` would write it from the Solidity.
+pub struct Transfer;
+
+impl SolCall for Transfer {
+    type Params = (Address, U256);
+    const SIGNATURE: &'static str = "transfer(address,uint256)";
+}
+
+impl SolReturns for Transfer {
+    type Returns = bool;
+}
+
+/// A transfer's data reads back as the same recipient and amount.
+#[total]
+pub fn transfer_back(to: Address, amount: U256) -> Result<(Address, U256), Error>
+    ensures { result ≡ Ok (to, amount) }
+{
+    amount.bounded();
+    let data = Transfer::abi_encode_call(&(to, amount));
+    Transfer::abi_decode_call_strict(&data)
+}
+
+/// Numbers that go through the encoding come back as they were.
+#[total]
+pub fn there_and_back(numbers: &Vec<u64>) -> Result<Vec<u64>, Error>
+    ensures { result ≡ Ok numbers.now }
+{
+    let bytes = numbers.abi_encode();
+    Vec::<u64>::abi_decode_strict(&bytes)
+}
+
+#[unconfined]
+fn show(what: &str, bytes: &[u8]) {
+    println!("{}:", what);
+    let mut at = 0;
+    while at < bytes.len() {
+        print!("  ");
+        let mut i = at;
+        while i < at + 32 && i < bytes.len() {
+            print!("{:02x}", bytes[i]);
+            i += 1;
+        }
+        println!();
+        at += 32;
+    }
+}
+
+#[unconfined]
+fn main() {
+    // The arguments of `transfer(address to, uint256 amount)`: two words
+    let to = Address([0x11; 20]);
+    let amount = U256::from_u64(1_000_000_000_000_000_000);
+    show("transfer(0x1111…1111, 1e18)", &(to, amount).abi_encode());
+
+    // The same as a call: four bytes of the Keccak-256 hash of the signature, a9059cbb, then the two words
+    let data = Transfer::abi_encode_call(&(to, amount));
+    let selector = Transfer::selector();
+    println!("selector of transfer(address,uint256): {:02x}{:02x}{:02x}{:02x}", selector[0], selector[1], selector[2], selector[3]);
+    show("Transfer::abi_encode_call, after the selector", &data[4..]);
+    assert!(transfer_back(to, amount) == Ok((to, amount)));
+    show("Transfer::abi_encode_returns(&true)", &Transfer::abi_encode_returns(&true));
+
+    // int256 is the number modulo 2^256: -2 is ones down to its last bit.
+    show("I256::from_i128(-2)", &I256::from_i128(-2).abi_encode());
+
+    // A string and an array are dynamic: their places hold offsets, and their data follows.
+    let call = (String::from("hello"), vec![1u64, 2, 3]);
+    let bytes = call.abi_encode();
+    show("(\"hello\", [1, 2, 3])", &bytes);
+    match <(String, Vec<u64>)>::abi_decode_strict(&bytes) {
+        Ok(same) => println!("read back: {:?} and {:?}", same.0, same.1),
+        Err(error) => println!("refused: {}", error),
+    }
+
+    // A `bool` is 0 or 1 in its word, and strict decoding refuses 2.
+    let mut two = [0u8; 32];
+    two[31] = 2;
+    match bool::abi_decode_strict(&two) {
+        Ok(value) => println!("accepted: {}", value),
+        Err(error) => println!("refused: {}", error),
+    }
+
+    // The same string with its offset moved a word further, past a word of zeros: the lenient decoder of the crate reads
+    // it, and the strict one refuses it.
+    let text = String::from("hello").abi_encode();
+    let mut moved: Vec<u8> = Vec::new();
+    moved.extend_from_slice(&text[..31]);
+    moved.push(64);
+    moved.extend_from_slice(&[0u8; 32]);
+    moved.extend_from_slice(&text[32..]);
+    match String::abi_decode_strict(&moved) {
+        Ok(value) => println!("accepted: {:?}", value),
+        Err(error) => println!("refused: {}", error),
+    }
+
+    let numbers = vec![0, 127, 128, u64::MAX];
+    assert!(there_and_back(&numbers) == Ok(numbers.clone()));
+    println!("there and back: {:?}", numbers);
+}

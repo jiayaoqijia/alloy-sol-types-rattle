@@ -1,0 +1,81 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The crate's traits `Hasher` and `Xof`, with contracts.
+//!
+//! A contract sees a hasher by what it has taken and given. `Absorbing v message hasher` says that the hasher
+//! has taken `message` in whatever pieces, and given nothing. `Squeezing v message given hasher` says that
+//! it has then given the bytes `given`. The variant `v` tells the functions of one type apart. For `Keccak`,
+//! `Sha3` and `Shake` it is the capacity in bits, such as 512 for `Keccak::v256()`.
+
+/// A hasher for a stream of bytes.
+pub trait Hasher {
+    /// Which function it is
+    ghost Variant: { Type 0 };
+    /// What it hashes: bytes, or a list of strings for `TupleHash`
+    ghost Message: { Type 0 };
+    /// The message with one more input
+    ghost append: { Message → List ℕ → Message };
+    ghost Absorbing: { Variant → Message → Self → Type 0 };
+    ghost Squeezing: { Variant → Message → List ℕ → Self → Type 0 };
+    /// The output of a length for a message
+    ghost output_of: { Variant → Message → ℕ → List ℕ };
+
+    /// Appends `input` to the message.
+    fn update(&mut self, input: &[u8])
+        ensures {
+            (v : Variant) (message : Message) →
+              Absorbing v message self.old → Absorbing v (append message input.now) self.new
+        };
+
+    /// Pads the message, and fills `output` with the output, however long it is. After `squeeze`, these are
+    /// the bytes that follow.
+    fn finalize(self, output: &mut [u8])
+        ensures size { length output.new ≡ length output.old }
+        ensures taken {
+            (v : Variant) (message : Message) →
+              Absorbing v message self → output.new ≡ output_of v message (length output.old)
+        }
+        ensures given {
+            (v : Variant) (message : Message) (given : List ℕ) →
+              Squeezing v message given self →
+              given ++ output.new ≡ output_of v message (length given + length output.old)
+        };
+}
+
+/// A hasher that turns into a function whose output is as long as one asks.
+pub trait IntoXof {
+    type Xof: Xof;
+
+    /// What the hasher and its successor have in common
+    ghost Becomes: { Self → Self-Xof → Type 0 };
+
+    /// Ends the message.
+    fn into_xof(self) -> Self::Xof
+        ensures { Becomes self result };
+}
+
+/// A function whose output is as long as one asks.
+pub trait Xof {
+    ghost Variant: { Type 0 };
+    ghost Message: { Type 0 };
+    ghost Ready: { Variant → Message → Self → Type 0 };
+    ghost Gave: { Variant → Message → List ℕ → Self → Type 0 };
+    /// The first bytes of the output for a message
+    ghost stream_of: { Variant → Message → ℕ → List ℕ };
+
+    /// Writes the next bytes of the output into `output`.
+    fn squeeze(&mut self, output: &mut [u8])
+        ensures size { length output.new ≡ length output.old }
+        ensures first {
+            (v : Variant) (message : Message) → Ready v message self.old → Gave v message output.new self.new
+        }
+        ensures next {
+            (v : Variant) (message : Message) (given : List ℕ) →
+              Gave v message given self.old → Gave v message (given ++ output.new) self.new
+        }
+        ensures stream {
+            (v : Variant) (message : Message) (given : List ℕ) →
+              Gave v message given self.new → given ≡ stream_of v message (length given)
+        };
+}

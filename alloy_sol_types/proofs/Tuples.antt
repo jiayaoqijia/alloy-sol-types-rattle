@@ -1,0 +1,203 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading a tuple of two: its places, and then the data of its dynamic items
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tuples ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, None, Ok, Some
+from Rattle.alloy_sol_types.specs use head_of, headlen, pair, tail_of, word
+from Rattle.alloy_sol_types.crate.proofs.Reading use word-length
+use Rattle.alloy_sol_types.crate.needs as needs
+from native.List use drop, drop_left, length, length-append, length-take_of_le, take, take-append-drop, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub head-length : (d : Bool) (at : ℕ) (body : List ℕ) → length (head_of d at body) ≡ headlen d body
+head-length true at body = word-length at
+head-length false at body = refl
+
+pub headlen-is : (d : Bool) (body : List ℕ) (size : ℕ) → (d ≡ true → size ≡ 32) → (d ≡ false → length body ≡ size) →
+    headlen d body ≡ size
+headlen-is true body size one _ = sym (one refl)
+headlen-is false body size _ fixed = fixed refl
+
+pub take-front : (front back : List ℕ) (k : ℕ) → length front ≡ k → take k (front ++ back) ≡ front
+take-front front back k len = subst (λ n. take n (front ++ back) ≡ front) len (take_left front back)
+
+pub drop-front : (front back : List ℕ) (k : ℕ) → length front ≡ k → drop k (front ++ back) ≡ back
+drop-front front back k len = subst (λ n. drop n (front ++ back) ≡ back) len (drop_left front back)
+
+pub empty-of : (xs : List ℕ) → length xs ≡ 0 → xs ≡ []
+empty-of [] _ = refl
+empty-of (x ∷ xs) len = absurd (omega only (len))
+
+pub pair-shape : (da db : Bool) (ea eb rest : List ℕ) (total sa sb : ℕ) → total ≡ sa + sb →
+    headlen da ea ≡ sa → headlen db eb ≡ sb →
+    pair da ea db eb ++ rest
+    ≡ (head_of da total ea ++ head_of db (total + length (tail_of da ea)) eb) ++ (tail_of da ea ++ (tail_of db eb ++ rest))
+pair-shape da db ea eb rest total sa sb tot ha hb =
+    let s : headlen da ea + headlen db eb ≡ total = ap₂ (λ x y. x + y) ha hb ∙ sym tot in
+    let ta = tail_of da ea in
+    let tb = tail_of db eb in
+    let heads = head_of da total ea ++ head_of db (total + length ta) eb in
+    ap (λ l. l ++ rest) (ap (λ k. (head_of da k ea ++ head_of db (k + length ta) eb) ++ (ta ++ tb)) s)
+    ∙ append_assoc heads (ta ++ tb) rest ∙ ap (λ l. heads ++ l) (append_assoc ta tb rest)
+
+pub heads-length : (da db : Bool) (ea eb : List ℕ) (total sa sb at at' : ℕ) → total ≡ sa + sb →
+    headlen da ea ≡ sa → headlen db eb ≡ sb → length (head_of da at ea ++ head_of db at' eb) ≡ total
+heads-length da db ea eb total sa sb at at' tot ha hb =
+    length-append (head_of da at ea) (head_of db at' eb)
+    ∙ ap₂ (λ x y. x + y) (head-length da at ea ∙ ha) (head-length db at' eb ∙ hb) ∙ sym tot
+
+pub pair-parts : (da db : Bool) (ea eb rest : List ℕ) (total sa sb : ℕ) → total ≡ sa + sb →
+    headlen da ea ≡ sa → headlen db eb ≡ sb →
+    (take total (pair da ea db eb ++ rest) ≡ head_of da total ea ++ head_of db (total + length (tail_of da ea)) eb)
+    × (drop total (pair da ea db eb ++ rest) ≡ tail_of da ea ++ (tail_of db eb ++ rest))
+pair-parts da db ea eb rest total sa sb tot ha hb =
+    let shape = pair-shape da db ea eb rest total sa sb tot ha hb in
+    let heads = head_of da total ea ++ head_of db (total + length (tail_of da ea)) eb in
+    let tails = tail_of da ea ++ (tail_of db eb ++ rest) in
+    let len = heads-length da db ea eb total sa sb total (total + length (tail_of da ea)) tot ha hb in
+    (ap (take total) shape ∙ take-front heads tails total len, ap (drop total) shape ∙ drop-front heads tails total len)
+
+-- ---- The answers. Each case splits the input, if it is the encoding of a pair, at the end of the places.
+
+pub value-impl-SolValue-for-A-B-decode_body-returns-in_err-a {𝓁} :
+    needs.value-impl-SolValue-for-A-B-decode_body-returns-in_err-a-goal {𝓁}
+value-impl-SolValue-for-A-B-decode_body-returns-in_err-a generics known =
+    let encA = generics.A-SolValue.encoding in
+    let encB = generics.B-SolValue.encoding in
+    let dA = generics.A-SolValue.dynamic in
+    let dB = generics.B-SolValue.dynamic in
+    let input = known.args.input.old.now in
+    let sa = known.in-Some.field-0 in
+    let sb = known.in-Some-head_size.field-0 in
+    let total = known.total.result in
+    let kA = known.head_size.ensures.known sa known.in-Some.is in
+    let kB = known.head_size-2.ensures.known sb known.in-Some-head_size.is in
+    record {
+      found = λ it is. absurd (cc (is));
+      only = λ it is. absurd (cc (is));
+      missing = λ error is other rest fits same.
+        let ha = headlen-is dA (encA other.0) sa (λ d. kA.0 ∙ known.head_size.ensures.one d)
+          (λ d. known.head_size.ensures.fixed d other.0 fits.0 ∙ sym kA.0) in
+        let hb = headlen-is dB (encB other.1) sb (λ d. kB.0 ∙ known.head_size-2.ensures.one d)
+          (λ d. known.head_size-2.ensures.fixed d other.1 fits.1 ∙ sym kB.0) in
+        let parts = pair-parts dA dB (encA other.0) (encB other.1) rest total sa sb known.total.is ha hb in
+        let front = known.split_at-front.ensures.front ∙ ap (take total) same ∙ parts.0 in
+        let back = known.split_at-front.ensures.rest ∙ ap (drop total) same ∙ parts.1 in
+        known.item-a.ensures.missing known.in_err-a.field-0 known.in_err-a.is other.0
+          (head_of dB (total + length (tail_of dA (encA other.0))) (encB other.1)) (tail_of dB (encB other.1) ++ rest)
+          fits.0 front back;
+    }
+
+pub value-impl-SolValue-for-A-B-decode_body-returns-in_err-b {𝓁} :
+    needs.value-impl-SolValue-for-A-B-decode_body-returns-in_err-b-goal {𝓁}
+value-impl-SolValue-for-A-B-decode_body-returns-in_err-b generics known =
+    let encA = generics.A-SolValue.encoding in
+    let encB = generics.B-SolValue.encoding in
+    let dA = generics.A-SolValue.dynamic in
+    let dB = generics.B-SolValue.dynamic in
+    let input = known.args.input.old.now in
+    let sa = known.in-Some.field-0 in
+    let sb = known.in-Some-head_size.field-0 in
+    let total = known.total.result in
+    let kA = known.head_size.ensures.known sa known.in-Some.is in
+    let kB = known.head_size-2.ensures.known sb known.in-Some-head_size.is in
+    let a = known.in_ok-a.field-0 in
+    let ga = known.item-a.ensures.found a known.in_ok-a.is in
+    record {
+      found = λ it is. absurd (cc (is));
+      only = λ it is. absurd (cc (is));
+      missing = λ error is other rest fits same.
+        let ha = headlen-is dA (encA other.0) sa (λ d. kA.0 ∙ known.head_size.ensures.one d)
+          (λ d. known.head_size.ensures.fixed d other.0 fits.0 ∙ sym kA.0) in
+        let hb = headlen-is dB (encB other.1) sb (λ d. kB.0 ∙ known.head_size-2.ensures.one d)
+          (λ d. known.head_size-2.ensures.fixed d other.1 fits.1 ∙ sym kB.0) in
+        let parts = pair-parts dA dB (encA other.0) (encB other.1) rest total sa sb known.total.is ha hb in
+        let front = known.split_at-front.ensures.front ∙ ap (take total) same ∙ parts.0 in
+        let back = known.split_at-front.ensures.rest ∙ ap (drop total) same ∙ parts.1 in
+        let at_b = total + length (tail_of dA (encA other.0)) in
+        let oa = known.item-a.ensures.only a known.in_ok-a.is other.0 (head_of dB at_b (encB other.1))
+          (tail_of dB (encB other.1) ++ rest) fits.0 front back in
+        let at_is : known.borrow-item-3.new ≡ at_b = ga.3 ∙ ap (λ x. total + length (tail_of dA (encA x))) oa.0 in
+        let heads_b : known.borrow-item.new.now ≡ head_of dB known.borrow-item-3.new (encB other.1) ++ [] =
+          oa.1 ∙ ap (λ k. head_of dB k (encB other.1)) (sym at_is) ∙ sym (append-nil _) in
+        known.item-b.ensures.missing known.in_err-b.field-0 known.in_err-b.is other.1 [] rest fits.1 heads_b oa.2;
+    }
+
+pub value-impl-SolValue-for-A-B-decode_body-returns {𝓁} : needs.value-impl-SolValue-for-A-B-decode_body-returns-goal {𝓁}
+value-impl-SolValue-for-A-B-decode_body-returns generics known =
+    let encA = generics.A-SolValue.encoding in
+    let encB = generics.B-SolValue.encoding in
+    let dA = generics.A-SolValue.dynamic in
+    let dB = generics.B-SolValue.dynamic in
+    let input = known.args.input.old.now in
+    let new = known.args.input.new.now in
+    let sa = known.in-Some.field-0 in
+    let sb = known.in-Some-head_size.field-0 in
+    let total = known.total.result in
+    let kA = known.head_size.ensures.known sa known.in-Some.is in
+    let kB = known.head_size-2.ensures.known sb known.in-Some-head_size.is in
+    let a = known.in_ok-a.field-0 in
+    let b = known.in_ok-b.field-0 in
+    let ga = known.item-a.ensures.found a known.in_ok-a.is in
+    let gb = known.item-b.ensures.found b known.in_ok-b.is in
+    let ha = headlen-is dA (encA a) sa (λ d. kA.0 ∙ known.head_size.ensures.one d)
+      (λ d. known.head_size.ensures.fixed d a ga.0 ∙ sym kA.0) in
+    let hb = headlen-is dB (encB b) sb (λ d. kB.0 ∙ known.head_size-2.ensures.one d)
+      (λ d. known.head_size-2.ensures.fixed d b gb.0 ∙ sym kB.0) in
+    let front = known.split_at-front.result.0.now in
+    let back = known.split_at-front.result.1.now in
+    let heads2 = known.borrow-item-4.new.now in
+    let ta = tail_of dA (encA a) in
+    let tb = tail_of dB (encB b) in
+    let hA = head_of dA total (encA a) in
+    let hB = head_of dB known.borrow-item-3.new (encB b) in
+    let front_is : front ≡ hA ++ (hB ++ heads2) = ga.1 ∙ ap (λ l. hA ++ l) gb.1 in
+    let flen : length front ≡ total =
+      ap length known.split_at-front.ensures.front
+      ∙ length-take_of_le total input (omega only (known.if-len-total.is, known.len.ensures.value)) in
+    let hlen : length (hA ++ hB) ≡ total = heads-length dA dB (encA a) (encB b) total sa sb total known.borrow-item-3.new
+      known.total.is ha hb in
+    let none : heads2 ≡ [] =
+      empty-of heads2 (omega only (flen, hlen, ap length front_is, length-append hA (hB ++ heads2),
+        length-append hB heads2, length-append hA hB)) in
+    let at_is : known.borrow-item-3.new ≡ total + length ta = ga.3 in
+    let whole : input ≡ (hA ++ hB) ++ (ta ++ (tb ++ new)) =
+      sym (take-append-drop total input)
+      ∙ ap₂ (λ x y. x ++ y) (sym known.split_at-front.ensures.front) (sym known.split_at-front.ensures.rest)
+      ∙ ap₂ (λ x y. x ++ y) (front_is ∙ ap (λ l. hA ++ (hB ++ l)) none ∙ ap (λ l. hA ++ l) (append-nil hB)
+          ∙ sym (append-nil (hA ++ hB)) ∙ append-nil (hA ++ hB))
+        (ga.2 ∙ ap (λ l. ta ++ l) (gb.2 ∙ ap (λ l. tb ++ l) (sym (ap (λ x. x.now) known.end-input)))) in
+    let shape = pair-shape dA dB (encA a) (encB b) new total sa sb known.total.is ha hb in
+    let encoded : input ≡ pair dA (encA a) dB (encB b) ++ new =
+      whole ∙ ap (λ k. (hA ++ head_of dB k (encB b)) ++ (ta ++ (tb ++ new))) at_is ∙ sym shape in
+    record {
+      found = λ it is.
+        let eq : (a, b) ≡ it = cc (is) in
+        subst (λ x. (generics.A-SolValue.fits x.0 × generics.B-SolValue.fits x.1)
+            × (input ≡ pair dA (encA x.0) dB (encB x.1) ++ new)) eq ((ga.0, gb.0), encoded);
+      only = λ it is other rest fits same.
+        let eq : (a, b) ≡ it = cc (is) in
+        let ha' = headlen-is dA (encA other.0) sa (λ d. kA.0 ∙ known.head_size.ensures.one d)
+          (λ d. known.head_size.ensures.fixed d other.0 fits.0 ∙ sym kA.0) in
+        let hb' = headlen-is dB (encB other.1) sb (λ d. kB.0 ∙ known.head_size-2.ensures.one d)
+          (λ d. known.head_size-2.ensures.fixed d other.1 fits.1 ∙ sym kB.0) in
+        let parts = pair-parts dA dB (encA other.0) (encB other.1) rest total sa sb known.total.is ha' hb' in
+        let front' = known.split_at-front.ensures.front ∙ ap (take total) same ∙ parts.0 in
+        let back' = known.split_at-front.ensures.rest ∙ ap (drop total) same ∙ parts.1 in
+        let at_b = total + length (tail_of dA (encA other.0)) in
+        let oa = known.item-a.ensures.only a known.in_ok-a.is other.0 (head_of dB at_b (encB other.1))
+          (tail_of dB (encB other.1) ++ rest) fits.0 front' back' in
+        let at_is' : known.borrow-item-3.new ≡ at_b = ga.3 ∙ ap (λ x. total + length (tail_of dA (encA x))) oa.0 in
+        let heads_b : known.borrow-item.new.now ≡ head_of dB known.borrow-item-3.new (encB other.1) ++ [] =
+          oa.1 ∙ ap (λ k. head_of dB k (encB other.1)) (sym at_is') ∙ sym (append-nil _) in
+        let ob = known.item-b.ensures.only b known.in_ok-b.is other.1 [] rest fits.1 heads_b oa.2 in
+        (sym eq ∙ ap₂ (λ x y. (x, y)) oa.0 ob.0, ap (λ x. x.now) known.end-input ∙ ob.2);
+      missing = λ error is. absurd (cc (is));
+    }

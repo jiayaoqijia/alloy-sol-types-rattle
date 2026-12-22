@@ -1,0 +1,476 @@
+// Copyright 2026 The alloy-sol-types-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Tuples of any length. Each is written as a list of its parts, and read as a list `(A, (B, (C, ())))`.
+
+use crate::error::Error;
+use crate::value::{SolValue, item, put_word};
+
+ghost { from Rattle.alloy_sol_types.specs use heads_of, places_of, tails_of };
+ghost { from native.List use length };
+
+/// The part of a value in a tuple: whether its type is dynamic, and its data
+pub(crate) fn part<T: SolValue>(value: &T) -> (bool, Vec<u8>)
+    ensures { (result.0 ≡ T-SolValue.dynamic) × (result.1 ≡ T-SolValue.encoding value.now) }
+{
+    let mut body: Vec<u8> = Vec::new();
+    value.encode_body(&mut body);
+    (T::is_dynamic(), body)
+}
+
+/// Writes the bytes after what is in `out`.
+fn append(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+/// Writes a tuple: the places of its items, then the data of the dynamic ones.
+pub(crate) fn put_tuple(out: &mut Vec<u8>, parts: &[(bool, Vec<u8>)])
+    requires { length parts.now < 2 ^ 63 }
+    ensures { out.new ≡ out.old ++ specs.tuple parts.now }
+{
+    let mut total: u128 = 0;
+    let mut i = 0;
+    while i < parts.len() {
+        let p = &parts[i];
+        if p.0 {
+            total += 32;
+        } else {
+            total += p.1.len() as u128;
+        }
+        i += 1;
+    }
+    let mut at = total;
+    let mut j = 0;
+    while j < parts.len() {
+        let p = &parts[j];
+        if p.0 {
+            put_word(out, at);
+            at += p.1.len() as u128;
+        } else {
+            append(out, p.1.as_slice());
+        }
+        j += 1;
+    }
+    let mut k = 0;
+    while k < parts.len() {
+        let p = &parts[k];
+        if p.0 {
+            append(out, p.1.as_slice());
+        }
+        k += 1;
+    }
+}
+
+/// The items of a tuple as a list, `(A, (B, (C, ())))`, which is read an item at a time
+pub trait Parts: Drop {
+    /// The parts of the items
+    ghost parts: { Self → List (Bool × List ℕ) };
+    /// Which values the items have
+    ghost fits: { Self → Type 0 };
+    /// The bytes of the places of the items
+    ghost size: { ℕ };
+
+    /// The bytes of the places of the items, unless they are 2^63 or more
+    fn places() -> Option<usize>
+        ensures known { (n : _) → result ≡ Some n → (n ≡ Self-Parts.size) × (n < 2 ^ 63) }
+        ensures large { result ≡ None → 2 ^ 63 ≤ Self-Parts.size }
+        ensures fixed { (it : _) → Self-Parts.fits it → places_of (Self-Parts.parts it) ≡ Self-Parts.size };
+
+    /// Reads the items, each from its place or from the data at the offset there, which has to be `at`.
+    fn read_parts(heads: &mut &[u8], tails: &mut &[u8], at: &mut usize) -> Result<Self, Error>
+        requires { at.old + length tails.old.now < 2 ^ 63 }
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            Self-Parts.fits it
+            × (heads.old.now ≡ heads_of at.old (Self-Parts.parts it) ++ heads.new.now)
+            × (tails.old.now ≡ tails_of (Self-Parts.parts it) ++ tails.new.now)
+            × (at.new ≡ at.old + length (tails_of (Self-Parts.parts it)))
+        }
+        ensures only {
+            (it : _) → result ≡ Ok it → (other : _) (hr tr : List ℕ) → Self-Parts.fits other →
+            heads.old.now ≡ heads_of at.old (Self-Parts.parts other) ++ hr →
+            tails.old.now ≡ tails_of (Self-Parts.parts other) ++ tr →
+            (it ≡ other) × (heads.new.now ≡ hr) × (tails.new.now ≡ tr)
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (other : _) (hr tr : List ℕ) → Self-Parts.fits other →
+            heads.old.now ≡ heads_of at.old (Self-Parts.parts other) ++ hr →
+            tails.old.now ≢ tails_of (Self-Parts.parts other) ++ tr
+        };
+}
+
+impl Parts for () {
+    ghost parts = { λ _. [] };
+    ghost fits = { λ _. ⊤ };
+    ghost size = { 0 };
+
+    fn places() -> Option<usize> {
+        Some(0)
+    }
+
+    fn read_parts(heads: &mut &[u8], tails: &mut &[u8], at: &mut usize) -> Result<(), Error> {
+        let _ = heads;
+        let _ = tails;
+        let _ = at;
+        Ok(())
+    }
+}
+
+impl<H: SolValue, T: Parts> Parts for (H, T) {
+    ghost parts = { λ it. (H-SolValue.dynamic, H-SolValue.encoding it.0) ∷ T-Parts.parts it.1 };
+    ghost fits = { λ it. H-SolValue.fits it.0 × T-Parts.fits it.1 };
+    ghost size = { H-SolValue.size + T-Parts.size };
+
+    fn places() -> Option<usize> {
+        let first = H::head_size();
+        let rest = T::places();
+        match first {
+            Some(x) => match rest {
+                Some(y) => {
+                    if x + y >= 9223372036854775808 {
+                        None
+                    } else {
+                        Some(x + y)
+                    }
+                }
+                None => None,
+            },
+            None => None,
+        }
+    }
+
+    fn read_parts(heads: &mut &[u8], tails: &mut &[u8], at: &mut usize) -> Result<(H, T), Error> {
+        let first = item::<H>(heads, tails, at)?;
+        let rest = T::read_parts(heads, tails, at)?;
+        Ok((first, rest))
+    }
+}
+
+/// Reads a tuple: the places of its items, then their data.
+pub(crate) fn read_tuple<P: Parts>(input: &mut &[u8]) -> Result<P, Error>
+    ensures found {
+        (it : _) → result ≡ Ok it → P-Parts.fits it × (input.old.now ≡ specs.tuple (P-Parts.parts it) ++ input.new.now)
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) (rest : List ℕ) → P-Parts.fits other →
+        input.old.now ≡ specs.tuple (P-Parts.parts other) ++ rest → (it ≡ other) × (input.new.now ≡ rest)
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (other : _) (rest : List ℕ) → P-Parts.fits other →
+        input.old.now ≢ specs.tuple (P-Parts.parts other) ++ rest
+    }
+{
+    let total = match P::places() {
+        Some(n) => n,
+        None => return Err(Error::Overrun),
+    };
+    let data = *input;
+    if data.len() < total {
+        return Err(Error::Overrun);
+    }
+    let (front, back) = data.split_at(total);
+    let mut heads = front;
+    let mut tails = back;
+    let mut at = total;
+    let value = P::read_parts(&mut heads, &mut tails, &mut at)?;
+    *input = tails;
+    Ok(value)
+}
+
+/// The bytes of the places of the items of `P`, unless they are 2^63 or more
+fn parts_size<P: Parts>() -> Option<usize>
+    ensures known { (n : _) → result ≡ Some n → (n ≡ P-Parts.size) × (n < 2 ^ 63) }
+    ensures large { result ≡ None → 2 ^ 63 ≤ P-Parts.size }
+    ensures fixed { (it : _) → P-Parts.fits it → places_of (P-Parts.parts it) ≡ P-Parts.size }
+{
+    P::places()
+}
+
+/// `(A, B, C)`: a tuple of three
+impl<A: SolValue, B: SolValue, C: SolValue> SolValue for (A, B, C) {
+    ghost encoding = {
+        λ it. specs.tuple
+          [ (A-SolValue.dynamic, A-SolValue.encoding it.0), (B-SolValue.dynamic, B-SolValue.encoding it.1)
+          , (C-SolValue.dynamic, C-SolValue.encoding it.2) ]
+    };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 × C-SolValue.fits it.2 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic };
+    ghost size = {
+        cond (A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic) 32
+          (A-SolValue.size + (B-SolValue.size + (C-SolValue.size + 0)))
+    };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic() || C::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, (B, (C, ())))>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0), part(&self.1), part(&self.2)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B, C), Error> {
+        match read_tuple::<(A, (B, (C, ())))>(input) {
+            Ok((a, (b, (c, _)))) => Ok((a, b, c)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `(A, B, C, D)`: a tuple of four
+impl<A: SolValue, B: SolValue, C: SolValue, D: SolValue> SolValue for (A, B, C, D) {
+    ghost encoding = { λ it. specs.tuple [ (A-SolValue.dynamic, A-SolValue.encoding it.0), (B-SolValue.dynamic, B-SolValue.encoding it.1), (C-SolValue.dynamic, C-SolValue.encoding it.2), (D-SolValue.dynamic, D-SolValue.encoding it.3) ] };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 × C-SolValue.fits it.2 × D-SolValue.fits it.3 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic) 32 (A-SolValue.size + (B-SolValue.size + (C-SolValue.size + (D-SolValue.size + 0)))) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic() || C::is_dynamic() || D::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, (B, (C, (D, ()))))>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0), part(&self.1), part(&self.2), part(&self.3)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B, C, D), Error> {
+        match read_tuple::<(A, (B, (C, (D, ()))))>(input) {
+            Ok((av, (bv, (cv, (dv, _))))) => Ok((av, bv, cv, dv)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `(A, B, C, D, E)`: a tuple of five
+impl<A: SolValue, B: SolValue, C: SolValue, D: SolValue, E: SolValue> SolValue for (A, B, C, D, E) {
+    ghost encoding = { λ it. specs.tuple [ (A-SolValue.dynamic, A-SolValue.encoding it.0), (B-SolValue.dynamic, B-SolValue.encoding it.1), (C-SolValue.dynamic, C-SolValue.encoding it.2), (D-SolValue.dynamic, D-SolValue.encoding it.3), (E-SolValue.dynamic, E-SolValue.encoding it.4) ] };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 × C-SolValue.fits it.2 × D-SolValue.fits it.3 × E-SolValue.fits it.4 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic) 32 (A-SolValue.size + (B-SolValue.size + (C-SolValue.size + (D-SolValue.size + (E-SolValue.size + 0))))) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic() || C::is_dynamic() || D::is_dynamic() || E::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, (B, (C, (D, (E, ())))))>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0), part(&self.1), part(&self.2), part(&self.3), part(&self.4)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B, C, D, E), Error> {
+        match read_tuple::<(A, (B, (C, (D, (E, ())))))>(input) {
+            Ok((av, (bv, (cv, (dv, (ev, _)))))) => Ok((av, bv, cv, dv, ev)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `(A, B, C, D, E, F)`: a tuple of six
+impl<A: SolValue, B: SolValue, C: SolValue, D: SolValue, E: SolValue, F: SolValue> SolValue for (A, B, C, D, E, F) {
+    ghost encoding = { λ it. specs.tuple [ (A-SolValue.dynamic, A-SolValue.encoding it.0), (B-SolValue.dynamic, B-SolValue.encoding it.1), (C-SolValue.dynamic, C-SolValue.encoding it.2), (D-SolValue.dynamic, D-SolValue.encoding it.3), (E-SolValue.dynamic, E-SolValue.encoding it.4), (F-SolValue.dynamic, F-SolValue.encoding it.5) ] };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 × C-SolValue.fits it.2 × D-SolValue.fits it.3 × E-SolValue.fits it.4 × F-SolValue.fits it.5 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic || F-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic || F-SolValue.dynamic) 32 (A-SolValue.size + (B-SolValue.size + (C-SolValue.size + (D-SolValue.size + (E-SolValue.size + (F-SolValue.size + 0)))))) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic() || C::is_dynamic() || D::is_dynamic() || E::is_dynamic() || F::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, (B, (C, (D, (E, (F, ()))))))>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0), part(&self.1), part(&self.2), part(&self.3), part(&self.4), part(&self.5)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B, C, D, E, F), Error> {
+        match read_tuple::<(A, (B, (C, (D, (E, (F, ()))))))>(input) {
+            Ok((av, (bv, (cv, (dv, (ev, (fv, _))))))) => Ok((av, bv, cv, dv, ev, fv)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `(A, B, C, D, E, F, G)`: a tuple of seven
+impl<A: SolValue, B: SolValue, C: SolValue, D: SolValue, E: SolValue, F: SolValue, G: SolValue> SolValue for (A, B, C, D, E, F, G) {
+    ghost encoding = { λ it. specs.tuple [ (A-SolValue.dynamic, A-SolValue.encoding it.0), (B-SolValue.dynamic, B-SolValue.encoding it.1), (C-SolValue.dynamic, C-SolValue.encoding it.2), (D-SolValue.dynamic, D-SolValue.encoding it.3), (E-SolValue.dynamic, E-SolValue.encoding it.4), (F-SolValue.dynamic, F-SolValue.encoding it.5), (G-SolValue.dynamic, G-SolValue.encoding it.6) ] };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 × C-SolValue.fits it.2 × D-SolValue.fits it.3 × E-SolValue.fits it.4 × F-SolValue.fits it.5 × G-SolValue.fits it.6 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic || F-SolValue.dynamic || G-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic || F-SolValue.dynamic || G-SolValue.dynamic) 32 (A-SolValue.size + (B-SolValue.size + (C-SolValue.size + (D-SolValue.size + (E-SolValue.size + (F-SolValue.size + (G-SolValue.size + 0))))))) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic() || C::is_dynamic() || D::is_dynamic() || E::is_dynamic() || F::is_dynamic() || G::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, (B, (C, (D, (E, (F, (G, ())))))))>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0), part(&self.1), part(&self.2), part(&self.3), part(&self.4), part(&self.5), part(&self.6)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B, C, D, E, F, G), Error> {
+        match read_tuple::<(A, (B, (C, (D, (E, (F, (G, ())))))))>(input) {
+            Ok((av, (bv, (cv, (dv, (ev, (fv, (gv, _)))))))) => Ok((av, bv, cv, dv, ev, fv, gv)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `(A, B, C, D, E, F, G, H)`: a tuple of eight
+impl<A: SolValue, B: SolValue, C: SolValue, D: SolValue, E: SolValue, F: SolValue, G: SolValue, H: SolValue> SolValue for (A, B, C, D, E, F, G, H) {
+    ghost encoding = { λ it. specs.tuple [ (A-SolValue.dynamic, A-SolValue.encoding it.0), (B-SolValue.dynamic, B-SolValue.encoding it.1), (C-SolValue.dynamic, C-SolValue.encoding it.2), (D-SolValue.dynamic, D-SolValue.encoding it.3), (E-SolValue.dynamic, E-SolValue.encoding it.4), (F-SolValue.dynamic, F-SolValue.encoding it.5), (G-SolValue.dynamic, G-SolValue.encoding it.6), (H-SolValue.dynamic, H-SolValue.encoding it.7) ] };
+    ghost fits = { λ it. A-SolValue.fits it.0 × B-SolValue.fits it.1 × C-SolValue.fits it.2 × D-SolValue.fits it.3 × E-SolValue.fits it.4 × F-SolValue.fits it.5 × G-SolValue.fits it.6 × H-SolValue.fits it.7 };
+    ghost dynamic = { A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic || F-SolValue.dynamic || G-SolValue.dynamic || H-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic || B-SolValue.dynamic || C-SolValue.dynamic || D-SolValue.dynamic || E-SolValue.dynamic || F-SolValue.dynamic || G-SolValue.dynamic || H-SolValue.dynamic) 32 (A-SolValue.size + (B-SolValue.size + (C-SolValue.size + (D-SolValue.size + (E-SolValue.size + (F-SolValue.size + (G-SolValue.size + (H-SolValue.size + 0)))))))) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic() || B::is_dynamic() || C::is_dynamic() || D::is_dynamic() || E::is_dynamic() || F::is_dynamic() || G::is_dynamic() || H::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, (B, (C, (D, (E, (F, (G, (H, ()))))))))>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0), part(&self.1), part(&self.2), part(&self.3), part(&self.4), part(&self.5), part(&self.6), part(&self.7)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A, B, C, D, E, F, G, H), Error> {
+        match read_tuple::<(A, (B, (C, (D, (E, (F, (G, (H, ()))))))))>(input) {
+            Ok((av, (bv, (cv, (dv, (ev, (fv, (gv, (hv, _))))))))) => Ok((av, bv, cv, dv, ev, fv, gv, hv)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// `(A,)`: a tuple of one
+impl<A: SolValue> SolValue for (A,) {
+    ghost encoding = { λ it. specs.tuple [ (A-SolValue.dynamic, A-SolValue.encoding it) ] };
+    ghost fits = { λ it. A-SolValue.fits it };
+    ghost dynamic = { A-SolValue.dynamic };
+    ghost size = { cond (A-SolValue.dynamic) 32 (A-SolValue.size + 0) };
+    ghost tuple = { true };
+
+    fn is_dynamic() -> bool {
+        A::is_dynamic()
+    }
+
+    #[inline]
+    fn is_tuple() -> bool {
+        true
+    }
+
+    fn head_size() -> Option<usize> {
+        let first = A::head_size();
+        let all = parts_size::<(A, ())>();
+        if Self::is_dynamic() {
+            return Some(32);
+        }
+        let _ = first;
+        all
+    }
+
+    fn encode_body(&self, out: &mut Vec<u8>) {
+        let parts = [part(&self.0)];
+        put_tuple(out, &parts);
+    }
+
+    fn decode_body(input: &mut &[u8]) -> Result<(A,), Error> {
+        match read_tuple::<(A, ())>(input) {
+            Ok((av, _)) => Ok((av,)),
+            Err(error) => Err(error),
+        }
+    }
+}

@@ -1,0 +1,89 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.alloy_sol_types.crate.given use
+    reading-take_zeros-given, value-put_zeros-given, value-impl-SolValue-for-Vec-T-encode_body-given,
+    value-impl-SolValue-for-Vec-T-decode_body-given, tuples-put_tuple-given
+from Rattle.alloy_sol_types.specs use heads_of, places_of, tails_of
+from std.List use map
+from Rattle.alloy_sol_types.specs use All, Countable, heads, places, tails, word
+from Prim.Native.Nat use ◌*◌, ◌+◌
+from native.List use drop, take
+from std.List use List
+from native.List use replicate
+from std.List use ◌++◌
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub reading-take_zeros {𝓁} : reading-take_zeros-given {𝓁, _}
+reading-take_zeros = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.count ≤ length now.data.now)
+      × ((j : ℕ) → j < now.i → get_elem? now.data.now j ≡ some 0);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub value-put_zeros {𝓁} : value-put_zeros-given {𝓁, _}
+value-put_zeros = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.out.old ≡ now.args.out.old ++ replicate now.i 0);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+-- What is written so far: the count, the places of the first `i` items, and apart from them their data
+abbrev pub value-impl-SolValue-for-Vec-T-encode_body {𝓁} :
+    (g : _) → value-impl-SolValue-for-Vec-T-encode_body-given {𝓁, _} g
+value-impl-SolValue-for-Vec-T-encode_body g = record {
+  loop-i = λ now.
+      let d = g.T-SolValue.dynamic in
+      let e = g.T-SolValue.encoding in
+      (now.i ≤ now.count) × (now.count ≡ length now.self.now) × (now.dynamic ≡ d) × (now.start ≡ 32 * now.count)
+      × (now.out.old ≡ (now.args.out.old ++ word now.count)
+          ++ heads d e (places d e now.self.now) (take now.i now.self.now))
+      × (now.bodies ≡ tails d e (take now.i now.self.now));
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+-- The values so far came from the front of the places and the data, and every way to read the input begins with them.
+abbrev pub value-impl-SolValue-for-Vec-T-decode_body {𝓁} :
+    (g : _) → value-impl-SolValue-for-Vec-T-decode_body-given {𝓁, _} g
+value-impl-SolValue-for-Vec-T-decode_body g = record {
+  loop-i = λ now.
+      let d = g.T-SolValue.dynamic in
+      let e = g.T-SolValue.encoding in
+      (now.i ≤ now.count) × (length now.values ≡ now.i) × All g.T-SolValue.fits now.values
+      × (now.front.now ≡ heads d e now.total now.values ++ now.heads.now)
+      × (now.back.now ≡ tails d e now.values ++ now.tails.now)
+      × (now.at ≡ now.total + length (tails d e now.values))
+      × ((others : List _) (rest : List ℕ) → All g.T-SolValue.fits others → length others ≡ now.count →
+          now.front.now ≡ heads d e now.total others → now.back.now ≡ tails d e others ++ rest →
+          (now.values ≡ take now.i others) × (now.heads.now ≡ heads d e now.at (drop now.i others))
+          × (now.tails.now ≡ tails d e (drop now.i others) ++ rest));
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+-- The parts so far: their places counted, then written with the offsets of their data, then their data
+abbrev pub tuples-put_tuple {𝓁} : tuples-put_tuple-given {𝓁, _}
+tuples-put_tuple = record {
+  loop-i = λ now.
+      (now.i ≤ length now.parts.now)
+      × (now.total ≡ places_of (take now.i now.parts.now))
+      × (now.total ≤ now.i * 2 ^ 64);
+  loop-i-measure = λ now. length now.parts - now.i;
+  loop-j = λ now.
+      let ps = now.parts.now in
+      let done = take now.j now.parts.now in
+      (now.j ≤ length now.parts.now) × (now.total ≡ places_of ps) × (now.total ≤ length now.parts.now * 2 ^ 64)
+      × (now.at ≡ now.total + length (tails_of done)) × (now.at ≤ now.total + now.j * 2 ^ 64)
+      × (now.out.old ≡ now.args.out.old ++ heads_of now.total done);
+  loop-j-measure = λ now. length now.parts - now.j;
+  loop-k = λ now.
+      let ps = now.parts.now in
+      (now.k ≤ length now.parts.now)
+      × (now.out.old ≡ now.args.out.old ++ heads_of (places_of ps) ps
+          ++ tails_of (take now.k now.parts.now));
+  loop-k-measure = λ now. length now.parts - now.k;
+}

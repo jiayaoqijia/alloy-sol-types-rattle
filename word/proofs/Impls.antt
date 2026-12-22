@@ -1,0 +1,20 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `==` is equality.
+
+use Rattle.core.specs.Traits.Cmp as cmp
+from native.Bool use eqb
+
+pub keys-impl-PartialEq-for-U256-laws : cmp.IsPartialEquivalence eqb
+keys-impl-PartialEq-for-U256-laws = record {
+  symm = λ x y. grind;
+  trans = λ x y z first second. grind only (first, second);
+}
+
+pub keys-impl-Eq-for-U256-laws : cmp.IsEquivalence eqb
+keys-impl-Eq-for-U256-laws = record {
+  refl = λ x. grind;
+  symm = λ x y. grind;
+  congr = λ x y z first. grind only (first);
+}

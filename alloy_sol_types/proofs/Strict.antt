@@ -1,0 +1,104 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `abi_decode_strict` refuses only what no value encodes to.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Strict ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Err, None, Ok, Some, cond
+from Rattle.alloy_sol_types.specs use single, word
+use Rattle.alloy_sol_types.crate.needs as needs
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub single-dynamic : (body : List ℕ) → single true body ≡ word 32 ++ body
+single-dynamic body = refl
+
+pub single-static : (body : List ℕ) → single false body ≡ body
+single-static body = refl
+
+pub value-SolValue-abi_decode_strict-returns-then-not-is-clause-missing {𝓁} :
+    needs.value-SolValue-abi_decode_strict-returns-then-not-is-clause-missing-goal {𝓁}
+value-SolValue-abi_decode_strict-returns-then-not-is-clause-missing generics known error is it fits same =
+    let enc = generics.Self-SolValue.encoding in
+    let dyn : generics.Self-SolValue.dynamic ≡ true = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let s : known.args.data.now ≡ word 32 ++ enc it =
+      same ∙ ap (λ d. single d (enc it)) dyn ∙ single-dynamic (enc it) in
+    let o = known.take_word.ensures.only known.in-Some.field-0 known.in-Some.is 32 (enc it) (omega only) s in
+    absurd (grind (known.is.ensures.value, known.from_u64.ensures.value, o.0, known.if-not-is.is))
+
+pub value-SolValue-abi_decode_strict-returns-in-None-clause-missing {𝓁} :
+    needs.value-SolValue-abi_decode_strict-returns-in-None-clause-missing-goal {𝓁}
+value-SolValue-abi_decode_strict-returns-in-None-clause-missing generics known error is it fits same =
+    let enc = generics.Self-SolValue.encoding in
+    let dyn : generics.Self-SolValue.dynamic ≡ true = sym known.is_dynamic.ensures.value ∙ known.if-is_dynamic.is in
+    let s : known.args.data.now ≡ word 32 ++ enc it =
+      same ∙ ap (λ d. single d (enc it)) dyn ∙ single-dynamic (enc it) in
+    known.take_word.ensures.missing known.in-None.is 32 (enc it) s
+
+pub value-SolValue-abi_decode_strict-returns-in_err-value-clause-missing {𝓁} :
+    needs.value-SolValue-abi_decode_strict-returns-in_err-value-clause-missing-goal {𝓁}
+value-SolValue-abi_decode_strict-returns-in_err-value-clause-missing generics known error is it fits same =
+    let enc = generics.Self-SolValue.encoding in
+    let none = known.decode_body-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is it [] fits in
+    elim known.if-is_dynamic.branch [
+        inl way ↦
+          let dyn : generics.Self-SolValue.dynamic ≡ true = sym known.is_dynamic.ensures.value ∙ way.if-is_dynamic.is in
+          let s : known.args.data.now ≡ word 32 ++ enc it =
+            same ∙ ap (λ d. single d (enc it)) dyn ∙ single-dynamic (enc it) in
+          let o = way.take_word.ensures.only way.in-Some.field-0 way.in-Some.is 32 (enc it) (omega only) s in
+          none (ap (λ x. x.now) way.input-is ∙ o.1 ∙ sym (append-nil (enc it)))
+      | inr way ↦
+          let dyn : generics.Self-SolValue.dynamic ≡ false = sym known.is_dynamic.ensures.value ∙ way.if-is_dynamic.is in
+          let s : known.args.data.now ≡ enc it = same ∙ ap (λ d. single d (enc it)) dyn ∙ single-static (enc it) in
+          none (ap (λ x. x.now) way.input-is ∙ s ∙ sym (append-nil (enc it)))
+    ]
+
+pub value-SolValue-abi_decode_strict-returns-then-len-ne0-clause-missing {𝓁} :
+    needs.value-SolValue-abi_decode_strict-returns-then-len-ne0-clause-missing-goal {𝓁}
+value-SolValue-abi_decode_strict-returns-then-len-ne0-clause-missing generics known error is it fits same =
+    let enc = generics.Self-SolValue.encoding in
+    let only = known.decode_body-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is it [] fits in
+    let empty : known.borrow-decode_body.new.now ≡ [] =
+      elim known.if-is_dynamic.branch [
+          inl way ↦
+            let dyn : generics.Self-SolValue.dynamic ≡ true = sym known.is_dynamic.ensures.value ∙ way.if-is_dynamic.is in
+            let s : known.args.data.now ≡ word 32 ++ enc it =
+              same ∙ ap (λ d. single d (enc it)) dyn ∙ single-dynamic (enc it) in
+            let o = way.take_word.ensures.only way.in-Some.field-0 way.in-Some.is 32 (enc it) (omega only) s in
+            (only (ap (λ x. x.now) way.input-is ∙ o.1 ∙ sym (append-nil (enc it)))).1
+        | inr way ↦
+            let dyn : generics.Self-SolValue.dynamic ≡ false = sym known.is_dynamic.ensures.value ∙ way.if-is_dynamic.is in
+            let s : known.args.data.now ≡ enc it = same ∙ ap (λ d. single d (enc it)) dyn ∙ single-static (enc it) in
+            (only (ap (λ x. x.now) way.input-is ∙ s ∙ sym (append-nil (enc it)))).1
+      ] in
+    known.if-len-ne0.is (known.len.ensures.value ∙ ap length empty)
+
+-- `abi_decode_params_strict`: a tuple is read as its items, with nothing after them.
+
+pub value-SolValue-abi_decode_params_strict-returns-in_err-value-clause-missing {𝓁} :
+    needs.value-SolValue-abi_decode_params_strict-returns-in_err-value-clause-missing-goal {𝓁}
+value-SolValue-abi_decode_params_strict-returns-in_err-value-clause-missing generics known error is it fits same =
+    let enc = generics.Self-SolValue.encoding in
+    let tup : generics.Self-SolValue.tuple ≡ true = sym known.is_tuple.ensures.value ∙ known.if-not-is_tuple.is in
+    let s : known.args.data.now ≡ enc it =
+      same ∙ ap (λ t. cond t (enc it) (single generics.Self-SolValue.dynamic (enc it))) tup in
+    known.decode_body-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is it [] fits
+      (s ∙ sym (append-nil (enc it)))
+
+pub value-SolValue-abi_decode_params_strict-returns-then-len-ne0-clause-missing {𝓁} :
+    needs.value-SolValue-abi_decode_params_strict-returns-then-len-ne0-clause-missing-goal {𝓁}
+value-SolValue-abi_decode_params_strict-returns-then-len-ne0-clause-missing generics known error is it fits same =
+    let enc = generics.Self-SolValue.encoding in
+    let tup : generics.Self-SolValue.tuple ≡ true = sym known.is_tuple.ensures.value ∙ known.if-not-is_tuple.is in
+    let s : known.args.data.now ≡ enc it =
+      same ∙ ap (λ t. cond t (enc it) (single generics.Self-SolValue.dynamic (enc it))) tup in
+    let only = known.decode_body-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is it [] fits
+      (s ∙ sym (append-nil (enc it))) in
+    known.if-len-ne0.is (known.len.ensures.value ∙ ap length only.1)

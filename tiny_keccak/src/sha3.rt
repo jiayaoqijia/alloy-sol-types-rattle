@@ -1,0 +1,60 @@
+// Copyright 2026 The tiny-keccak-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The `SHA3` hash functions of FIPS 202.
+
+use crate::state::KeccakState;
+use crate::traits::Hasher;
+
+/// A message that SHA-3 is taking. The padding starts with the byte 0x06.
+#[derive(Clone, Copy)]
+pub struct Sha3 {
+    pub(crate) state: KeccakState,
+}
+
+impl Sha3 {
+    /// SHA3-224
+    pub fn v224() -> Sha3
+        ensures { specs.Absorbing 448 [ 0, 1 ] [] result.state }
+    {
+        Sha3 { state: KeccakState::new(0x06, 224) }
+    }
+
+    /// SHA3-256
+    pub fn v256() -> Sha3
+        ensures { specs.Absorbing 512 [ 0, 1 ] [] result.state }
+    {
+        Sha3 { state: KeccakState::new(0x06, 256) }
+    }
+
+    /// SHA3-384
+    pub fn v384() -> Sha3
+        ensures { specs.Absorbing 768 [ 0, 1 ] [] result.state }
+    {
+        Sha3 { state: KeccakState::new(0x06, 384) }
+    }
+
+    /// SHA3-512
+    pub fn v512() -> Sha3
+        ensures { specs.Absorbing 1024 [ 0, 1 ] [] result.state }
+    {
+        Sha3 { state: KeccakState::new(0x06, 512) }
+    }
+}
+
+impl Hasher for Sha3 {
+    ghost Variant = { ℕ };
+    ghost Message = { List ℕ };
+    ghost append = { λ message input. message ++ input };
+    ghost Absorbing = { λ c message hasher. specs.Absorbing c [ 0, 1 ] message hasher.state };
+    ghost Squeezing = { λ c message given hasher. specs.Squeezing c [ 0, 1 ] message given hasher.state };
+    ghost output_of = { λ c message n. specs.keccak c message [ 0, 1 ] n };
+
+    fn update(&mut self, input: &[u8]) {
+        self.state.update(input);
+    }
+
+    fn finalize(self, output: &mut [u8]) {
+        self.state.finalize(output);
+    }
+}

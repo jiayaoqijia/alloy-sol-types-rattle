@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "alloy_sol_types",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//word",
+        "//tiny_keccak",
+        "@rattle//library/std",
+    ],
+)

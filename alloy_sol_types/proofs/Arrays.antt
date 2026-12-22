@@ -1,0 +1,393 @@
+-- Copyright 2026 The alloy-sol-types-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Writing and reading `T[]`: the places and the data of the items, one item at a time
+
+from RattleGenerated.Prelude use ThisTarget
+mod Arrays ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, None, Ok, Some
+from Rattle.alloy_sol_types.specs use All, array, head_of, headlen, heads, places, tail_of, tails, word
+from Rattle.alloy_sol_types.crate.proofs.Reading use word-length
+from Rattle.alloy_sol_types.crate.proofs.Tuples use drop-front, empty-of, head-length, headlen-is, take-front
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+use Rattle.alloy_sol_types.crate.needs as needs
+from native.List use
+    drop, drop_of_length-le, elements, get_elem?, length, length-append, length-take_of_le, lengths, take, take-append-drop,
+    take_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.alloy_sol_types.specs.Lemmas.Items use all-push
+from native.Nat use le-div_iff_mul-le
+from RattleGenerated.Prelude use cond, ltb
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub heads-snoc : {A : Type 0} (d : Bool) (e : A → List ℕ) (at : ℕ) (xs : List A) (x : A) →
+    heads d e at (xs ++ [ x ]) ≡ heads d e at xs ++ head_of d (at + length (tails d e xs)) (e x)
+heads-snoc d e at [] x =
+    append-nil (head_of d at (e x)) ∙ ap (λ k. head_of d k (e x)) {x = at} {y = at + 0} (omega only)
+heads-snoc d e at (y ∷ ys) x =
+    let at' = at + length (tail_of d (e y)) in
+    let first = head_of d at (e y) in
+    let sizes : at' + length (tails d e ys) ≡ at + length (tails d e (y ∷ ys)) =
+      omega only (length-append (tail_of d (e y)) (tails d e ys)) in
+    ap (λ l. first ++ l) (heads-snoc d e at' ys x)
+    ∙ sym (append_assoc first (heads d e at' ys) (head_of d (at' + length (tails d e ys)) (e x)))
+    ∙ ap (λ k. (first ++ heads d e at' ys) ++ head_of d k (e x)) sizes
+
+pub tails-snoc : {A : Type 0} (d : Bool) (e : A → List ℕ) (xs : List A) (x : A) →
+    tails d e (xs ++ [ x ]) ≡ tails d e xs ++ tail_of d (e x)
+tails-snoc d e [] x = append-nil (tail_of d (e x))
+tails-snoc d e (y ∷ ys) x =
+    ap (λ l. tail_of d (e y) ++ l) (tails-snoc d e ys x) ∙ sym (append_assoc (tail_of d (e y)) (tails d e ys) (tail_of d (e x)))
+
+pub places-dynamic : {A : Type 0} (e : A → List ℕ) (xs : List A) → places true e xs ≡ 32 * length xs
+places-dynamic e [] = refl
+places-dynamic e (y ∷ ys) = omega only (places-dynamic e ys)
+
+pub heads-places : {A : Type 0} (d : Bool) (e : A → List ℕ) (at : ℕ) (xs : List A) → length (heads d e at xs) ≡ places d e xs
+heads-places d e at [] = refl
+heads-places d e at (y ∷ ys) =
+    length-append (head_of d at (e y)) (heads d e (at + length (tail_of d (e y))) ys)
+    ∙ ap₂ (λ a b. a + b) (head-length d at (e y)) (heads-places d e (at + length (tail_of d (e y))) ys)
+
+pub places-size : {A : Type 0} (d : Bool) (e : A → List ℕ) (fits : A → Type 0) (size : ℕ) →
+    ((x : A) → fits x → headlen d (e x) ≡ size) → (xs : List A) → All fits xs → places d e xs ≡ length xs * size
+places-size d e fits size each [] _ = omega only
+places-size d e fits size each (y ∷ ys) all =
+    omega only (each y all.0, places-size d e fits size each ys all.1)
+
+pub dynamic-head : (d : Bool) (k : ℕ) (body : List ℕ) → d ≡ true → head_of d k body ≡ word k
+dynamic-head d k body is = ap (λ z. head_of z k body) is
+
+pub dynamic-tail : (d : Bool) (body : List ℕ) → d ≡ true → tail_of d body ≡ body
+dynamic-tail d body is = ap (λ z. tail_of z body) is
+
+pub static-head : (d : Bool) (k : ℕ) (body : List ℕ) → d ≡ false → head_of d k body ≡ body
+static-head d k body is = ap (λ z. head_of z k body) is
+
+pub static-tail : (d : Bool) (body : List ℕ) → d ≡ false → tail_of d body ≡ []
+static-tail d body is = ap (λ z. tail_of z body) is
+
+-- ---- Writing
+
+pub value-impl-SolValue-for-Vec-T-encode_body-loop-i-preserved {𝓁} :
+    needs.value-impl-SolValue-for-Vec-T-encode_body-loop-i-preserved-goal {𝓁}
+value-impl-SolValue-for-Vec-T-encode_body-loop-i-preserved generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let inv = known.loop-i.invariant in
+    let xs = known.args.self.now in
+    let x = known.element-value.value in
+    let i = known.loop-i.i in
+    let done = take i xs in
+    let P = places d e xs in
+    let elem : get_elem? xs i ≡ some x = ap (λ l. get_elem? l i) (sym known.deref-value.ensures.value) ∙ known.element-value.is in
+    let next : take known.i.result xs ≡ done ++ [ x ] = ap (λ k. take k xs) known.i.is ∙ take_next xs i elem in
+    let hs = heads-snoc d e P done x in
+    let ts = tails-snoc d e done x in
+    let start = (known.args.out.old ++ word known.len-count.result) in
+    elim known.if-dynamic.branch [
+        inl way ↦
+          let dt : d ≡ true = sym known.is_dynamic-dynamic.ensures.value ∙ way.if-dynamic.is in
+          let p : P ≡ known.start.result =
+            ap (λ z. places z e xs) dt ∙ places-dynamic e xs ∙ ap (λ n. 32 * n) (sym inv.1) ∙ sym known.start.is in
+          let at : P + length (tails d e done) ≡ known.start.result + way.len.result =
+            ap₂ (λ a b. a + b) p (ap length (sym inv.5) ∙ sym way.len.ensures.value) in
+          let head : head_of d (P + length (tails d e done)) (e x) ≡ word (known.start.result + way.len.result) =
+            dynamic-head d _ (e x) dt ∙ ap word at in
+          let out : known.if-dynamic.out ≡ start ++ heads d e P (take known.i.result xs) =
+            way.out-is ∙ way.put_word-then-dynamic.ensures.value ∙ ap (λ l. l ++ word (known.start.result + way.len.result)) inv.4
+            ∙ append_assoc start (heads d e P done) (word (known.start.result + way.len.result))
+            ∙ ap (λ l. start ++ (heads d e P done ++ l)) (sym head) ∙ ap (λ l. start ++ l) (sym hs)
+            ∙ ap (λ l. start ++ heads d e P l) (sym next) in
+          let bodies : known.if-dynamic.bodies ≡ tails d e (take known.i.result xs) =
+            way.bodies-is ∙ way.encode_body.ensures.value ∙ ap (λ l. l ++ e x) inv.5
+            ∙ ap (λ l. tails d e done ++ l) (sym (dynamic-tail d (e x) dt)) ∙ sym ts ∙ ap (tails d e) (sym next) in
+          (omega only (known.i.is, known.loop-i-test.is), inv.1, inv.2, inv.3, out, bodies)
+      | inr way ↦
+          let df : d ≡ false = sym known.is_dynamic-dynamic.ensures.value ∙ way.if-dynamic.is in
+          let head : head_of d (P + length (tails d e done)) (e x) ≡ e x = static-head d _ (e x) df in
+          let out : known.if-dynamic.out ≡ start ++ heads d e P (take known.i.result xs) =
+            way.out-is ∙ way.encode_body-else-dynamic.ensures.value ∙ ap (λ l. l ++ e x) inv.4
+            ∙ append_assoc start (heads d e P done) (e x)
+            ∙ ap (λ l. start ++ (heads d e P done ++ l)) (sym head) ∙ ap (λ l. start ++ l) (sym hs)
+            ∙ ap (λ l. start ++ heads d e P l) (sym next) in
+          let bodies : known.if-dynamic.bodies ≡ tails d e (take known.i.result xs) =
+            way.bodies-is ∙ inv.5 ∙ sym (append-nil (tails d e done))
+            ∙ ap (λ l. tails d e done ++ l) (sym (static-tail d (e x) df)) ∙ sym ts ∙ ap (tails d e) (sym next) in
+          (omega only (known.i.is, known.loop-i-test.is), inv.1, inv.2, inv.3, out, bodies)
+    ]
+
+pub value-impl-SolValue-for-Vec-T-encode_body-returns {𝓁} : needs.value-impl-SolValue-for-Vec-T-encode_body-returns-goal {𝓁}
+value-impl-SolValue-for-Vec-T-encode_body-returns generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let inv = known.loop-i.invariant in
+    let xs = known.args.self.now in
+    let all : take known.loop-i.i xs ≡ xs =
+      take_of_length-le xs {i = known.loop-i.i} (omega only (inv.1, known.loop-i-test.is)) in
+    let out : known.loop-i.out ≡ (known.args.out.old ++ word (length xs)) ++ heads d e (places d e xs) xs =
+      inv.4 ∙ ap (λ l. (known.args.out.old ++ word known.len-count.result) ++ heads d e (places d e xs) l) all
+      ∙ ap (λ n. (known.args.out.old ++ word n) ++ heads d e (places d e xs) xs) inv.1 in
+    let bodies : known.loop-i.bodies ≡ tails d e xs = inv.5 ∙ ap (tails d e) all in
+    grind (with_elements, elements, lengths, append-nil, append_assoc, out, bodies, known.as_slice.ensures.value)
+
+-- ---- Reading
+
+pub all-get : {A : Type 0} (holds : A → Type 0) (xs : List A) (i : ℕ) (x : A) → All holds xs → get_elem? xs i ≡ some x →
+    holds x
+all-get holds [] i x _ found = absurd (cc (found))
+all-get holds (y ∷ ys) zero x each found = subst holds (cc (found)) each.0
+all-get holds (y ∷ ys) (suc i) x each found = all-get holds ys i x each.1 found
+
+-- Where an array's places and its data begin, after its count
+pub array-parts : {A : Type 0} (d : Bool) (e : A → List ℕ) (other : List A) (rest mid : List ℕ) (total : ℕ) →
+    places d e other ≡ total → mid ≡ (heads d e (places d e other) other ++ tails d e other) ++ rest →
+    (take total mid ≡ heads d e total other) × (drop total mid ≡ tails d e other ++ rest)
+array-parts d e other rest mid total p m =
+    let front = heads d e total other in
+    let back = tails d e other ++ rest in
+    let m' : mid ≡ front ++ back =
+      m ∙ ap (λ k. (heads d e k other ++ tails d e other) ++ rest) p ∙ append_assoc front (tails d e other) rest in
+    let len : length front ≡ total = heads-places d e total other ∙ p in
+    (ap (take total) m' ∙ take-front front back total len, ap (drop total) m' ∙ drop-front front back total len)
+
+pub array-shape : {A : Type 0} (d : Bool) (e : A → List ℕ) (other : List A) (rest : List ℕ) →
+    array d e other ++ rest
+    ≡ word (length other) ++ ((heads d e (places d e other) other ++ tails d e other) ++ rest)
+array-shape d e other rest =
+    append_assoc (word (length other)) (heads d e (places d e other) other ++ tails d e other) rest
+
+pub value-impl-SolValue-for-Vec-T-decode_body-returns-in-None-3 {𝓁} :
+    needs.value-impl-SolValue-for-Vec-T-decode_body-returns-in-None-3-goal {𝓁}
+value-impl-SolValue-for-Vec-T-decode_body-returns-in-None-3 generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let fitsT = generics.T-SolValue.fits in
+    let size = generics.T-SolValue.size in
+    let n = known.in-Some.field-0 in
+    let large = known.head_size.ensures.large known.in-None-head_size.is in
+    record {
+      found = λ it is. absurd (cc (is));
+      only = λ it is. absurd (cc (is));
+      missing = λ error is other rest fits same.
+        let H = heads d e (places d e other) other in
+        let T = tails d e other in
+        let w = known.take_word.ensures.only n known.in-Some.is (length other) ((H ++ T) ++ rest)
+          (omega only (fits.1)) (same ∙ array-shape d e other rest) in
+        let cn : known.count.result ≡ length other =
+          known.count.is ∙ grind (known.to_u64.ensures.value, known.in-Some-to_u64.is, w.0, fits.1) in
+        let some = has_some other 0 (omega only (cn, known.if-count-eq0.is)) in
+        let x = some.0 in
+        let cons : other ≡ x ∷ drop 1 other = drop_next other 0 some.1 in
+        let fx = all-get fitsT other 0 x fits.0 some.1 in
+        let hx : headlen d (e x) ≡ size =
+          headlen-is d (e x) size (known.head_size.ensures.one) (λ dd. known.head_size.ensures.fixed dd x fx) in
+        let first : places d e other ≡ headlen d (e x) + places d e (drop 1 other) = ap (places d e) cons in
+        let whole = ap length (same ∙ array-shape d e other rest) in
+        omega only (whole, first, hx, large, known.ranges.input-length, known.wide_words.address_space,
+          heads-places d e (places d e other) other, word-length (length other),
+          length-append (word (length other)) ((H ++ T) ++ rest), length-append (H ++ T) rest, length-append H T);
+    }
+
+pub value-impl-SolValue-for-Vec-T-decode_body-returns-then-len-count {𝓁} :
+    needs.value-impl-SolValue-for-Vec-T-decode_body-returns-then-len-count-goal {𝓁}
+value-impl-SolValue-for-Vec-T-decode_body-returns-then-len-count generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let fitsT = generics.T-SolValue.fits in
+    let n = known.in-Some.field-0 in
+    let sa = known.in-Some-head_size.field-0 in
+    let kS = known.head_size.ensures.known sa known.in-Some-head_size.is in
+    let hl = λ (x : _) (f : fitsT x). headlen-is d (e x) sa (λ dd. kS.0 ∙ known.head_size.ensures.one dd)
+      (λ dd. known.head_size.ensures.fixed dd x f ∙ sym kS.0) in
+    record {
+      found = λ it is. absurd (cc (is));
+      only = λ it is. absurd (cc (is));
+      missing = λ error is other rest fits same.
+        let H = heads d e (places d e other) other in
+        let T = tails d e other in
+        let w = known.take_word.ensures.only n known.in-Some.is (length other) ((H ++ T) ++ rest)
+          (omega only (fits.1)) (same ∙ array-shape d e other rest) in
+        let cn : known.count.result ≡ length other =
+          known.count.is ∙ grind (known.to_u64.ensures.value, known.in-Some-to_u64.is, w.0, fits.1) in
+        let p : places d e other ≡ known.count.result * sa =
+          places-size d e fitsT sa hl other fits.0 ∙ ap (λ k. k * sa) (sym cn) in
+        let lmid : places d e other ≤ known.len.result =
+          omega only (known.len.ensures.value, ap length w.1, heads-places d e (places d e other) other,
+            length-append (H ++ T) rest, length-append H T) in
+        let enough : known.count.result ≤ known.len.result / sa =
+          (le-div_iff_mul-le {k = sa} {x = known.count.result} {y = known.len.result}
+            (omega only (kS.0, known.head_size.ensures.wide))).1 (omega only (p, lmid)) in
+        omega only (enough, known.if-len-count.is);
+    }
+
+pub value-impl-SolValue-for-Vec-T-decode_body-returns-in_err-value {𝓁} :
+    needs.value-impl-SolValue-for-Vec-T-decode_body-returns-in_err-value-goal {𝓁}
+value-impl-SolValue-for-Vec-T-decode_body-returns-in_err-value generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let fitsT = generics.T-SolValue.fits in
+    let n = known.in-Some.field-0 in
+    let sa = known.in-Some-head_size.field-0 in
+    let kS = known.head_size.ensures.known sa known.in-Some-head_size.is in
+    let hl = λ (x : _) (f : fitsT x). headlen-is d (e x) sa (λ dd. kS.0 ∙ known.head_size.ensures.one dd)
+      (λ dd. known.head_size.ensures.fixed dd x f ∙ sym kS.0) in
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let at = known.loop-i.at in
+    record {
+      found = λ it is. absurd (cc (is));
+      only = λ it is. absurd (cc (is));
+      missing = λ error is other rest fits same.
+        let H = heads d e (places d e other) other in
+        let T = tails d e other in
+        let mid = known.borrow-take_word.new.now in
+        let w = known.take_word.ensures.only n known.in-Some.is (length other) ((H ++ T) ++ rest)
+          (omega only (fits.1)) (same ∙ array-shape d e other rest) in
+        let cn : known.count.result ≡ length other =
+          known.count.is ∙ grind (known.to_u64.ensures.value, known.in-Some-to_u64.is, w.0, fits.1) in
+        let p : places d e other ≡ known.total.result =
+          places-size d e fitsT sa hl other fits.0 ∙ ap (λ k. k * sa) (sym cn) ∙ sym known.total.is in
+        let parts = array-parts d e other rest mid known.total.result p w.1 in
+        let o = inv.6 other rest fits.0 (sym cn)
+          (known.split_at-front.ensures.front ∙ parts.0) (known.split_at-front.ensures.rest ∙ parts.1) in
+        let some = has_some other i (omega only (cn, known.loop-i-test.is)) in
+        let x = some.0 in
+        let dn : drop i other ≡ x ∷ drop (i + 1) other = drop_next other i some.1 in
+        let fx = all-get fitsT other i x fits.0 some.1 in
+        let more = drop (i + 1) other in
+        let hr = heads d e (at + length (tail_of d (e x))) more in
+        let heq : known.loop-i.heads.now ≡ head_of d at (e x) ++ hr = o.1 ∙ ap (heads d e at) dn in
+        let teq : known.loop-i.tails.now ≡ tail_of d (e x) ++ (tails d e more ++ rest) =
+          o.2 ∙ ap (λ l. tails d e l ++ rest) dn ∙ append_assoc (tail_of d (e x)) (tails d e more) rest in
+        known.item-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is x hr (tails d e more ++ rest)
+          fx heq teq;
+    }
+
+pub value-impl-SolValue-for-Vec-T-decode_body-loop-i-preserved {𝓁} :
+    needs.value-impl-SolValue-for-Vec-T-decode_body-loop-i-preserved-goal {𝓁}
+value-impl-SolValue-for-Vec-T-decode_body-loop-i-preserved generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let fitsT = generics.T-SolValue.fits in
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let at = known.loop-i.at in
+    let values = known.loop-i.values in
+    let total = known.total.result in
+    let v = known.in_ok-value.field-0 in
+    let g = known.item-value.ensures.found v known.in_ok-value.is in
+    let pushed : known.borrow-push.new ≡ values ++ [ v ] = known.push.ensures.value in
+    let hs = heads-snoc d e total values v in
+    let ts = tails-snoc d e values v in
+    let front : known.split_at-front.result.0.now ≡ heads d e total known.borrow-push.new ++ known.borrow-item.new.now =
+      inv.3 ∙ ap (λ l. heads d e total values ++ l) g.1
+      ∙ ap (λ k. heads d e total values ++ (head_of d k (e v) ++ known.borrow-item.new.now)) inv.5
+      ∙ sym (append_assoc (heads d e total values) (head_of d (total + length (tails d e values)) (e v)) known.borrow-item.new.now)
+      ∙ ap (λ l. l ++ known.borrow-item.new.now) (sym hs) ∙ ap (λ l. heads d e total l ++ known.borrow-item.new.now) (sym pushed) in
+    let back : known.split_at-front.result.1.now ≡ tails d e known.borrow-push.new ++ known.borrow-item-2.new.now =
+      inv.4 ∙ ap (λ l. tails d e values ++ l) g.2
+      ∙ sym (append_assoc (tails d e values) (tail_of d (e v)) known.borrow-item-2.new.now)
+      ∙ ap (λ l. l ++ known.borrow-item-2.new.now) (sym ts) ∙ ap (λ l. tails d e l ++ known.borrow-item-2.new.now) (sym pushed) in
+    let at' : known.borrow-item-3.new ≡ total + length (tails d e known.borrow-push.new) =
+      g.3 ∙ omega only (inv.5, ap length (ap (tails d e) pushed ∙ ts), length-append (tails d e values) (tail_of d (e v))) in
+    ( omega only (known.i.is, known.loop-i-test.is)
+    , ap length pushed ∙ length-append values [ v ] ∙ omega only (inv.1, known.i.is)
+    , subst (All fitsT) (sym pushed) (all-push fitsT values v inv.2 g.0)
+    , front, back, at'
+    , λ other rest each len fr bk.
+          let o = inv.6 other rest each len fr bk in
+          let some = has_some other i (omega only (len, known.loop-i-test.is)) in
+          let x = some.0 in
+          let dn : drop i other ≡ x ∷ drop (i + 1) other = drop_next other i some.1 in
+          let fx = all-get fitsT other i x each some.1 in
+          let more = drop (i + 1) other in
+          let hr = heads d e (at + length (tail_of d (e x))) more in
+          let heq : known.loop-i.heads.now ≡ head_of d at (e x) ++ hr = o.1 ∙ ap (heads d e at) dn in
+          let teq : known.loop-i.tails.now ≡ tail_of d (e x) ++ (tails d e more ++ rest) =
+            o.2 ∙ ap (λ l. tails d e l ++ rest) dn ∙ append_assoc (tail_of d (e x)) (tails d e more) rest in
+          let u = known.item-value.ensures.only v known.in_ok-value.is x hr (tails d e more ++ rest) fx heq teq in
+          let next : i + 1 ≡ known.i.result = sym known.i.is in
+          ( pushed ∙ ap₂ (λ a b. a ++ [ b ]) o.0 u.0 ∙ sym (take_next other i some.1) ∙ ap (λ k. take k other) next
+          , u.1 ∙ ap (λ k. heads d e k more) (sym (g.3 ∙ ap (λ y. at + length (tail_of d (e y))) u.0))
+              ∙ ap (λ k. heads d e known.borrow-item-3.new (drop k other)) next
+          , u.2 ∙ ap (λ k. tails d e (drop k other) ++ rest) next ) )
+
+pub value-impl-SolValue-for-Vec-T-decode_body-returns {𝓁} :
+    needs.value-impl-SolValue-for-Vec-T-decode_body-returns-goal {𝓁}
+value-impl-SolValue-for-Vec-T-decode_body-returns generics known =
+    let d = generics.T-SolValue.dynamic in
+    let e = generics.T-SolValue.encoding in
+    let fitsT = generics.T-SolValue.fits in
+    let n = known.in-Some.field-0 in
+    let sa = known.in-Some-head_size.field-0 in
+    let kS = known.head_size.ensures.known sa known.in-Some-head_size.is in
+    let hl = λ (x : _) (f : fitsT x). headlen-is d (e x) sa (λ dd. kS.0 ∙ known.head_size.ensures.one dd)
+      (λ dd. known.head_size.ensures.fixed dd x f ∙ sym kS.0) in
+    let inv = known.loop-i.invariant in
+    let values = known.loop-i.values in
+    let total = known.total.result in
+    let count = known.count.result in
+    let old = known.args.input.old.now in
+    let mid = known.borrow-take_word.new.now in
+    let new = known.args.input.new.now in
+    let done : known.loop-i.i ≡ count = omega only (inv.0, known.loop-i-test.is) in
+    let mid_is = known.split_at-front.ensures in
+    let H = heads d e total values in
+    let T = tails d e values in
+    let heads_now = known.loop-i.heads.now in
+    let cn0 : count ≡ n = known.count.is ∙ grind (known.to_u64.ensures.value, known.in-Some-to_u64.is) in
+    let wf = known.take_word.ensures.found n known.in-Some.is in
+    let lv : length values ≡ count = inv.1 ∙ done in
+    let P : places d e values ≡ total =
+      places-size d e fitsT sa hl values inv.2 ∙ ap (λ k. k * sa) lv ∙ sym known.total.is in
+    let pos : 0 < sa = omega only (kS.0, known.head_size.ensures.wide) in
+    let enough : count * sa ≤ known.len.result =
+      (le-div_iff_mul-le {k = sa} {x = count} {y = known.len.result} pos).0 known.if-len-count.is in
+    let flen : length known.split_at-front.result.0.now ≡ total =
+      ap length mid_is.front
+      ∙ length-take_of_le total mid (omega only (enough, known.total.is, known.len.ensures.value)) in
+    let hp : length H ≡ total = heads-places d e total values ∙ P in
+    let none : heads_now ≡ [] = empty-of heads_now (omega only (flen, hp, ap length inv.3, length-append H heads_now)) in
+    let tails_now : known.loop-i.tails.now ≡ new = sym (ap (λ x. x.now) known.end-input) in
+    let midEq : mid ≡ H ++ (T ++ new) =
+      sym (take-append-drop total mid)
+      ∙ ap₂ (λ x y. x ++ y) (sym mid_is.front) (sym mid_is.rest)
+      ∙ ap₂ (λ x y. x ++ y) (inv.3 ∙ ap (λ l. H ++ l) none ∙ append-nil H) (inv.4 ∙ ap (λ l. T ++ l) tails_now) in
+    let encoded : old ≡ array d e values ++ new =
+      wf.0 ∙ ap (λ k. word k ++ mid) (sym cn0 ∙ sym lv)
+      ∙ ap (λ m. word (length values) ++ m)
+          (midEq ∙ ap (λ k. heads d e k values ++ (T ++ new)) (sym P)
+            ∙ sym (append_assoc (heads d e (places d e values) values) T new))
+      ∙ sym (array-shape d e values new) in
+    record {
+      found = λ it is.
+        let eq : values ≡ it = cc (is) in
+        subst (λ x. (All fitsT x × (length x < 2 ^ 64)) × (old ≡ array d e x ++ new)) eq
+          ((inv.2, omega only (lv, known.count.is, known.ranges-count.count)), encoded);
+      only = λ it is other rest fits same.
+        let eq : values ≡ it = cc (is) in
+        let H' = heads d e (places d e other) other in
+        let T' = tails d e other in
+        let w = known.take_word.ensures.only n known.in-Some.is (length other) ((H' ++ T') ++ rest)
+          (omega only (fits.1)) (same ∙ array-shape d e other rest) in
+        let cn : count ≡ length other =
+          known.count.is ∙ grind (known.to_u64.ensures.value, known.in-Some-to_u64.is, w.0, fits.1) in
+        let p : places d e other ≡ total =
+          places-size d e fitsT sa hl other fits.0 ∙ ap (λ k. k * sa) (sym cn) ∙ sym known.total.is in
+        let parts = array-parts d e other rest mid total p w.1 in
+        let o = inv.6 other rest fits.0 (sym cn) (mid_is.front ∙ parts.0) (mid_is.rest ∙ parts.1) in
+        let takeall : take known.loop-i.i other ≡ other =
+          take_of_length-le other {i = known.loop-i.i} (omega only (done, cn)) in
+        let dropall : drop known.loop-i.i other ≡ [] =
+          drop_of_length-le other {i = known.loop-i.i} (omega only (done, cn)) in
+        (sym eq ∙ o.0 ∙ takeall, sym tails_now ∙ o.2 ∙ ap (λ l. tails d e l ++ rest) dropall);
+      missing = λ error is. absurd (cc (is));
+    }
